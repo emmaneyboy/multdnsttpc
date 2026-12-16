@@ -1,0 +1,345 @@
+<UserControl x:Class="MultDnstt.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:MultDnstt.Controls">
+    <UserControl.Resources>
+        <Style x:Key="FieldLabel" TargetType="TextBlock" BasedOn="{StaticResource LabelText}">
+            <Setter Property="Margin" Value="0,0,0,5" />
+        </Style>
+        <Style x:Key="Helper" TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+            <Setter Property="Margin" Value="0,4,0,10" />
+        </Style>
+        <Style x:Key="FieldBox" TargetType="TextBox" BasedOn="{StaticResource InputBox}">
+            <Setter Property="Margin" Value="0,0,0,10" />
+        </Style>
+        <Style x:Key="DividerLine" TargetType="Border" BasedOn="{StaticResource Divider}">
+            <Setter Property="Margin" Value="0,6,0,12" />
+        </Style>
+        <Style x:Key="CardSpacing" TargetType="Border" BasedOn="{StaticResource Card}">
+            <Setter Property="Margin" Value="0,0,8,14" />
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,6,18,0">
+        <StackPanel MaxWidth="980">
+
+            <!-- ============ Appearance ============ -->
+            <Border Style="{StaticResource CardSpacing}">
+                <StackPanel>
+                    <TextBlock Text="Appearance" Style="{StaticResource CardTitle}" Margin="0,0,0,10" />
+                    <TextBlock Text="Theme" Style="{StaticResource FieldLabel}" />
+                    <WrapPanel>
+                        <RadioButton Content="System" GroupName="Theme" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.ThemeMode, Converter={StaticResource EqualsConv}, ConverterParameter=system, Mode=TwoWay}" />
+                        <RadioButton Content="Light" GroupName="Theme" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.ThemeMode, Converter={StaticResource EqualsConv}, ConverterParameter=light, Mode=TwoWay}" />
+                        <RadioButton Content="Dark" GroupName="Theme" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.ThemeMode, Converter={StaticResource EqualsConv}, ConverterParameter=dark, Mode=TwoWay}" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- ============ Traffic mode (Windows) ============ -->
+            <Border Style="{StaticResource CardSpacing}">
+                <StackPanel>
+                    <TextBlock Text="Traffic mode" Style="{StaticResource CardTitle}" />
+                    <TextBlock Text="How Windows traffic reaches the tunnel. Applies on the next connection." Style="{StaticResource Caption}" Margin="0,2,0,10" />
+                    <WrapPanel>
+                        <RadioButton Content="System proxy" GroupName="TrafficMode" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.TrafficMode, Converter={StaticResource EqualsConv}, ConverterParameter=proxy, Mode=TwoWay}" />
+                        <RadioButton Content="TUN / VPN" GroupName="TrafficMode" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.TrafficMode, Converter={StaticResource EqualsConv}, ConverterParameter=tun, Mode=TwoWay}" />
+                    </WrapPanel>
+                    <TextBlock Text="{Binding SettingsVm.TrafficModeDescription}" Style="{StaticResource Muted}" Margin="0,0,0,8" />
+                    <TextBlock Text="{Binding ElevationHint}" Style="{StaticResource Caption}" />
+                    <TextBlock Text="multdnstt requests administrator rights at launch, so TUN mode is available immediately. TCP traffic works without the UDP gateway; DNS resolution and UDP traffic in TUN mode require it." Style="{StaticResource Caption}" Margin="0,4,0,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- ============ DNS tunnel ============ -->
+            <Border Style="{StaticResource CardSpacing}">
+                <StackPanel>
+                    <TextBlock Text="DNS tunnel" Style="{StaticResource CardTitle}" />
+                    <TextBlock Text="DNS servers used by TUN mode for name resolution through the tunnel." Style="{StaticResource Caption}" Margin="0,2,0,12" />
+                    <Grid Margin="0,0,8,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="DNS1" Style="{StaticResource FieldLabel}" />
+                            <TextBox Text="{Binding SettingsVm.Dns1, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="DNS2" Style="{StaticResource FieldLabel}" />
+                            <TextBox Text="{Binding SettingsVm.Dns2, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" />
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock Style="{StaticResource Muted}" Margin="0,0,0,10"
+                               Text="In TUN mode, DNS queries are sent to DNS1/DNS2 through the tunnel and require the UDP gateway to be enabled. In system-proxy mode, hostnames are resolved remotely by the SSH server, so these values are not used. Reconnect after applying." />
+                    <Button Content="Apply DNS" Click="ApplyDns_Click" Style="{StaticResource PrimaryButton}" IsEnabled="{Binding SettingsVm.DnsDirty}" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+
+            <!-- ============ Load balancing ============ -->
+            <Border Style="{StaticResource CardSpacing}">
+                <StackPanel>
+                    <TextBlock Text="Load balancing" Style="{StaticResource CardTitle}" />
+                    <TextBlock Text="Applies immediately to running tunnels." Style="{StaticResource Caption}" Margin="0,2,0,10" />
+                    <TextBlock Text="Strategy" Style="{StaticResource FieldLabel}" />
+                    <WrapPanel>
+                        <RadioButton Content="Round robin" GroupName="Strategy" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.Strategy, Converter={StaticResource EqualsConv}, ConverterParameter=round_robin, Mode=TwoWay}" />
+                        <RadioButton Content="Lowest load" GroupName="Strategy" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.Strategy, Converter={StaticResource EqualsConv}, ConverterParameter=least_conn, Mode=TwoWay}" />
+                        <RadioButton Content="Latency weighted" GroupName="Strategy" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.Strategy, Converter={StaticResource EqualsConv}, ConverterParameter=latency, Mode=TwoWay}" />
+                        <RadioButton Content="Failover / priority" GroupName="Strategy" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.Strategy, Converter={StaticResource EqualsConv}, ConverterParameter=failover, Mode=TwoWay}" />
+                        <RadioButton Content="Adaptive" GroupName="Strategy" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.Strategy, Converter={StaticResource EqualsConv}, ConverterParameter=adaptive, Mode=TwoWay}" />
+                    </WrapPanel>
+                    <TextBlock Text="{Binding SettingsVm.StrategyDescription}" Style="{StaticResource Muted}" />
+                </StackPanel>
+            </Border>
+
+            <!-- ============ Tunnel ============ -->
+            <Border Style="{StaticResource CardSpacing}">
+                <StackPanel>
+                    <TextBlock Text="Tunnel" Style="{StaticResource CardTitle}" />
+                    <TextBlock Text="Changes are reconciled on Apply." Style="{StaticResource Caption}" Margin="0,2,0,12" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="MTU" Style="{StaticResource FieldLabel}" />
+                            <TextBox Text="{Binding SettingsVm.Mtu, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="SOCKS port" Style="{StaticResource FieldLabel}" />
+                            <TextBox Text="{Binding SettingsVm.SocksPort, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" />
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock Text="Health probe interval (seconds)" Style="{StaticResource FieldLabel}" />
+                    <TextBox Text="{Binding SettingsVm.KeepAliveSeconds, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" />
+                    <TextBlock Text="Each tunnel opens a direct-tcpip probe to the target at this interval. Minimum 10 seconds." Style="{StaticResource Helper}" />
+                    <TextBlock Text="Keep-alive / forward target" Style="{StaticResource FieldLabel}" />
+                    <TextBox Text="{Binding SettingsVm.KeepAliveTarget, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" />
+                    <TextBlock Text="Host and port opened through the tunnel to confirm that a tunnel still forwards traffic." Style="{StaticResource Helper}" />
+
+                    <Border Style="{StaticResource DividerLine}" />
+                    <controls:SwitchRow Title="UDP gateway (udpgw)" Subtitle="Relay UDP through SSH to 127.0.0.1:7300; applied with Apply. UDP errors do not restart tunnels."
+                                        IsChecked="{Binding SettingsVm.UdpgwEnabled, Mode=TwoWay}" />
+                    <TextBlock Text="Local udpgw bridge port" Style="{StaticResource FieldLabel}" />
+                    <TextBox Text="{Binding SettingsVm.UdpgwPort, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" MaxWidth="220" HorizontalAlignment="Left" MinWidth="180" />
+                    <controls:SwitchRow Title="Sticky UDP session" Subtitle="Pin UDP traffic to one tunnel and fail over automatically"
+                                        IsChecked="{Binding SettingsVm.StickyUdp, Mode=TwoWay}" />
+
+                    <Border Style="{StaticResource DividerLine}" />
+                    <controls:SwitchRow Title="Route IPv6 in the VPN" Subtitle="TUN mode only. Enable only when the dnstt/SSH server has working IPv6; advertising ::/1 with an IPv4-only server breaks dual-stack sites."
+                                        IsChecked="{Binding SettingsVm.Ipv6Enabled, Mode=TwoWay}" />
+
+                    <Border Style="{StaticResource DividerLine}" />
+                    <TextBlock Text="TLS fingerprint (DoH/DoT)" Style="{StaticResource FieldLabel}" />
+                    <WrapPanel>
+                        <RadioButton Content="uTLS (camouflaged)" GroupName="Utls" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.Utls, Converter={StaticResource EqualsConv}, ConverterParameter=default, Mode=TwoWay}" />
+                        <RadioButton Content="Standard Go TLS" GroupName="Utls" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.Utls, Converter={StaticResource EqualsConv}, ConverterParameter=none, Mode=TwoWay}" />
+                    </WrapPanel>
+                    <TextBlock Text="uTLS randomizes the TLS ClientHello for DoH and DoT resolvers. Use standard Go TLS only for debugging or when a resolver rejects the uTLS fingerprints." Style="{StaticResource Helper}" />
+                    <TextBlock Text="Max concurrent connections" Style="{StaticResource FieldLabel}" />
+                    <TextBox Text="{Binding SettingsVm.MaxConns, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" MaxWidth="220" HorizontalAlignment="Left" MinWidth="180" />
+                    <TextBlock Text="Log level" Style="{StaticResource FieldLabel}" />
+                    <WrapPanel>
+                        <RadioButton Content="Debug" GroupName="LogLevelSetting" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.LogLevel, Converter={StaticResource EqualsConv}, ConverterParameter=debug, Mode=TwoWay}" />
+                        <RadioButton Content="Info" GroupName="LogLevelSetting" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.LogLevel, Converter={StaticResource EqualsConv}, ConverterParameter=info, Mode=TwoWay}" />
+                        <RadioButton Content="Warn" GroupName="LogLevelSetting" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.LogLevel, Converter={StaticResource EqualsConv}, ConverterParameter=warn, Mode=TwoWay}" />
+                        <RadioButton Content="Error" GroupName="LogLevelSetting" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.LogLevel, Converter={StaticResource EqualsConv}, ConverterParameter=error, Mode=TwoWay}" />
+                    </WrapPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                        <Button Content="Apply" Click="ApplyTransport_Click" Style="{StaticResource PrimaryButton}" IsEnabled="{Binding SettingsVm.TunnelDirty}" />
+                        <Button Content="Discard" Click="Discard_Click" Style="{StaticResource OutlineButton}" IsEnabled="{Binding SettingsVm.DraftDirty}" Margin="8,0,0,0" />
+                    </StackPanel>
+                    <TextBlock Text="MTU, SOCKS port, TLS fingerprint and probe interval changes apply on the next connection; tunnel and strategy edits apply live." Style="{StaticResource Helper}" Margin="0,10,0,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- ============ Transport & performance ============ -->
+            <Border Style="{StaticResource CardSpacing}">
+                <StackPanel>
+                    <TextBlock Text="Transport &amp; performance" Style="{StaticResource CardTitle}" />
+                    <TextBlock Text="Slow-DNS tuning. Applied when tunnels reconnect; transport changes recycle running tunnels on Apply." Style="{StaticResource Caption}" Margin="0,2,0,12" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Send buffer (KiB)" Style="{StaticResource FieldLabel}" />
+                            <TextBox Text="{Binding SettingsVm.SendBufferKb, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Receive buffer (KiB)" Style="{StaticResource FieldLabel}" />
+                            <TextBox Text="{Binding SettingsVm.RecvBufferKb, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" />
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock Style="{StaticResource Muted}" Margin="0,0,0,10"
+                               Text="Send/receive buffers size the smux stream window, KCP window and outbound socket buffers. 1024/4096 KiB preserves the engine defaults; lower them on constrained links or raise them on high-RTT links." />
+                    <TextBlock Text="SSH cipher" Style="{StaticResource FieldLabel}" />
+                    <WrapPanel>
+                        <RadioButton Content="Auto" GroupName="Cipher" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.Cipher, Converter={StaticResource EqualsConv}, ConverterParameter=auto, Mode=TwoWay}" />
+                        <RadioButton Content="ChaCha20-Poly1305" GroupName="Cipher" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.Cipher, Converter={StaticResource EqualsConv}, ConverterParameter=chacha20-poly1305, Mode=TwoWay}" />
+                        <RadioButton Content="AES-128-GCM" GroupName="Cipher" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.Cipher, Converter={StaticResource EqualsConv}, ConverterParameter=aes128-gcm, Mode=TwoWay}" />
+                        <RadioButton Content="AES-256-GCM" GroupName="Cipher" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.Cipher, Converter={StaticResource EqualsConv}, ConverterParameter=aes256-gcm, Mode=TwoWay}" />
+                        <RadioButton Content="AES-128-CTR" GroupName="Cipher" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.Cipher, Converter={StaticResource EqualsConv}, ConverterParameter=aes128-ctr, Mode=TwoWay}" />
+                        <RadioButton Content="AES-192-CTR" GroupName="Cipher" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.Cipher, Converter={StaticResource EqualsConv}, ConverterParameter=aes192-ctr, Mode=TwoWay}" />
+                        <RadioButton Content="AES-256-CTR" GroupName="Cipher" Style="{StaticResource ChipRadio}"
+                                     IsChecked="{Binding SettingsVm.Cipher, Converter={StaticResource EqualsConv}, ConverterParameter=aes256-ctr, Mode=TwoWay}" />
+                    </WrapPanel>
+                    <TextBlock Style="{StaticResource Muted}" Margin="0,0,0,10"
+                               Text="Selects the preferred SSH transport cipher (the dnstt Noise layer itself is fixed to ChaCha20-Poly1305). The remaining supported ciphers act as fallbacks, so an unsupported choice cannot break the handshake." />
+
+                    <Border Style="{StaticResource DividerLine}" />
+                    <controls:SwitchRow Title="TCP_NODELAY" Subtitle="Disable Nagle on SOCKS and DoT/DoH sockets for lower interactive latency."
+                                        IsChecked="{Binding SettingsVm.TcpNoDelay, Mode=TwoWay}" />
+                    <controls:SwitchRow Title="KCP low-latency mode" Subtitle="Fast retransmit (nodelay=1, 10 ms interval, resend=2). Better loss recovery on slow DNS links; slightly more overhead."
+                                        IsChecked="{Binding SettingsVm.KcpNoDelay, Mode=TwoWay}" />
+                    <controls:SwitchRow Title="Stream compression (experimental)" Subtitle="Requests DEFLATE on the SSH stream. Standard dnstt/sshd negotiates 'none', so the engine logs this as unsupported and continues uncompressed."
+                                        IsChecked="{Binding SettingsVm.Compression, Mode=TwoWay}" />
+
+                    <Border Style="{StaticResource DividerLine}" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Connect timeout (s)" Style="{StaticResource FieldLabel}" />
+                            <TextBox Text="{Binding SettingsVm.ConnectTimeoutSec, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Max reconnects" Style="{StaticResource FieldLabel}" />
+                            <TextBox Text="{Binding SettingsVm.MaxReconnect, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" />
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock Style="{StaticResource Muted}" Margin="0,0,0,10"
+                               Text="Connect timeout bounds DNS/SSH setup and the matching TUN budget. Max reconnects is the number of consecutive failed attempts before a 60 s quarantine; 0 retries forever." />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="DNS poll start (ms)" Style="{StaticResource FieldLabel}" />
+                            <TextBox Text="{Binding SettingsVm.DnsPollIntervalMs, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="DNS poll max (ms)" Style="{StaticResource FieldLabel}" />
+                            <TextBox Text="{Binding SettingsVm.DnsMaxPollIntervalMs, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" />
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock Style="{StaticResource Muted}" Margin="0,0,0,10"
+                               Text="Polling keeps a downstream DNS query in flight while the tunnel is idle. A short start interval improves responsiveness; the maximum caps background polling." />
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="Apply" Click="ApplyTransport_Click" Style="{StaticResource PrimaryButton}" IsEnabled="{Binding SettingsVm.TunnelDirty}" />
+                        <Button Content="Discard" Click="Discard_Click" Style="{StaticResource OutlineButton}" IsEnabled="{Binding SettingsVm.DraftDirty}" Margin="8,0,0,0" />
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource Helper}" Margin="0,10,0,0">
+                        <Run Text="Current buffers: " /><Run Text="{Binding TextBufferSummary, Mode=OneWay}" />
+                    </TextBlock>
+                </StackPanel>
+            </Border>
+
+            <!-- ============ Desktop & resilience ============ -->
+            <Border Style="{StaticResource CardSpacing}">
+                <StackPanel>
+                    <TextBlock Text="Desktop &amp; resilience" Style="{StaticResource CardTitle}" Margin="0,0,0,12" />
+                    <controls:SwitchRow Title="Automatic reconnect" Subtitle="Reconnect degraded tunnels after network transitions"
+                                        IsChecked="{Binding SettingsVm.AutoReconnect, Mode=TwoWay}" />
+                    <controls:SwitchRow Title="Close asks Stay / Minimize / Quit" Subtitle="When off, closing the window quits multdnstt and stops the tunnel. Minimize hides the window in the tray and keeps the tunnel running."
+                                        IsChecked="{Binding SettingsVm.CloseToTray, Mode=TwoWay}" />
+                    <controls:SwitchRow Title="Manage Windows system proxy" Subtitle="System-proxy mode only: point the WinINET system proxy at the local HTTP bridge while connected and restore the previous settings on disconnect/exit."
+                                        IsChecked="{Binding SettingsVm.ManageSystemProxy, Mode=TwoWay}" />
+                    <TextBlock Text="Apply with the buttons in the Tunnel / Transport cards above (draft changes are saved together)." Style="{StaticResource Caption}" />
+                </StackPanel>
+            </Border>
+
+            <!-- ============ Data ============ -->
+            <Border Style="{StaticResource CardSpacing}">
+                <StackPanel>
+                    <TextBlock Text="Data" Style="{StaticResource CardTitle}" Margin="0,0,0,12" />
+                    <UniformGrid Columns="2" Margin="0,0,-8,0">
+                        <Button Content="Export profiles" Click="Export_Click" Style="{StaticResource OutlineButton}" Margin="0,0,8,8" IsEnabled="{Binding HasProfiles}" />
+                        <Button Content="Import profiles" Click="Import_Click" Style="{StaticResource OutlineButton}" Margin="0,0,8,8" />
+                        <Button Content="Reset traffic" Click="ResetTraffic_Click" Style="{StaticResource OutlineButton}" Margin="0,0,8,8" />
+                        <Button Content="Live logs" Click="LiveLogs_Click" Style="{StaticResource OutlineButton}" Margin="0,0,8,8" />
+                    </UniformGrid>
+                    <TextBlock Text="Profiles and resolvers are preserved when restoring defaults." Style="{StaticResource Caption}" />
+                </StackPanel>
+            </Border>
+
+            <!-- ============ Maintenance ============ -->
+            <Border Style="{StaticResource CardSpacing}">
+                <StackPanel>
+                    <TextBlock Text="Maintenance" Style="{StaticResource CardTitle}" Margin="0,0,0,12" />
+                    <Button Content="Restore default settings" Click="Restore_Click" Style="{StaticResource PrimaryButton}" />
+                    <TextBlock Style="{StaticResource Muted}" Margin="0,10,0,0"
+                               Text="Resets theme, traffic mode, MTU, ports, strategy, keep-alive, transport tuning and log level. Profiles, resolvers and tunnels are kept." />
+                </StackPanel>
+            </Border>
+
+            <!-- ============ About ============ -->
+            <Border Style="{StaticResource CardSpacing}">
+                <StackPanel>
+                    <TextBlock Text="About" Style="{StaticResource CardTitle}" Margin="0,0,0,10" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="140" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="App version" Style="{StaticResource Muted}" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding AppVersionText}" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Engine version" Style="{StaticResource Muted}" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding EngineVersion}" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Application" Style="{StaticResource Muted}" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Text="multdnstt.exe · WPF · .NET 10" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="Engine" Style="{StaticResource Muted}" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Text="dnstt · SSH · SOCKS5 · UDP gateway · tun2socks / Wintun" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="Configuration" Style="{StaticResource Muted}" />
+                        <TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource Mono}">
+                            <Run Text="%APPDATA%\multdnstt\state.json" />
+                        </TextBlock>
+                    </Grid>
+                    <TextBlock Text="Traffic counters reset without interrupting the connection. Tunnel edits are reconciled by difference; transport tuning recycles tunnels on Apply." Style="{StaticResource Caption}" Margin="0,10,0,0" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock Text=" " Style="{StaticResource Caption}" Margin="0,0,0,10" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

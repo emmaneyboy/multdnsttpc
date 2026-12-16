@@ -1,0 +1,166 @@
+name: Build and Release
+
+on:
+  push:
+    branches:
+      - "**"
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_VERSION: "10.0.x"
+  ENGINE_EXE: "multdnstt-engine.exe"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Build the Go sidecar + fetch Wintun for this run
+  # ---------------------------------------------------------------------------
+  engine:
+    name: Build engine sidecar
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+
+      - name: Test and build Go sidecar
+        shell: pwsh
+        run: |
+          Push-Location engine
+          go test ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path bin | Out-Null
+          go build -trimpath -ldflags "-s -w" -o bin/$env:ENGINE_EXE ./cmd/multdnstt-engine
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+      - name: Fetch wintun.dll 0.14.1
+        shell: pwsh
+        run: |
+          $dst = "engine/bin/wintun.dll"
+          if (Test-Path $dst) { Write-Host "wintun.dll already present"; exit 0 }
+          $tmp = Join-Path $env:RUNNER_TEMP "wintun"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $zip = Join-Path $tmp "wintun.zip"
+          Invoke-WebRequest -Uri "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile $zip -UseBasicParsing
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $tmp)
+          Copy-Item (Join-Path $tmp "wintun/bin/amd64/wintun.dll") $dst -Force
+          Copy-Item (Join-Path $tmp "wintun/LICENSE.txt") "engine/bin/wintun-LICENSE.txt" -Force
+
+      - name: Upload engine artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-bin
+          path: |
+            engine/bin/multdnstt-engine.exe
+            engine/bin/wintun.dll
+          retention-days: 3
+
+  # ---------------------------------------------------------------------------
+  # 2. Publish the WPF client in two single-file variants and package them:
+  #    multdnstt-<version>-win-x64-standalone.zip          (bundles .NET runtime)
+  #    multdnstt-<version>-win-x64-framework-dependent.zip (needs .NET 10 Desktop Runtime)
+  # ---------------------------------------------------------------------------
+  app:
+    name: Publish Windows client
+    needs: engine
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Download engine artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: engine-bin
+          path: engine/bin
+
+      - name: Determine version
+        id: version
+        shell: pwsh
+        run: |
+          $ref = "${{ github.ref }}"
+          if ($ref -like 'refs/tags/v*') {
+            $version = $ref.Substring('refs/tags/v'.Length)
+          } else {
+            $version = "1.1.0-dev.${{ github.run_number }}"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Build version: $version"
+
+      - name: Publish framework-dependent single file
+        shell: pwsh
+        run: |
+          dotnet publish src/MultDnstt.App/MultDnstt.App.csproj `
+            -c Release -r win-x64 --self-contained false `
+            -p:PublishSingleFile=true -p:DebugType=embedded `
+            -p:Version=${{ steps.version.outputs.version }} `
+            -o dist/framework -v q --nologo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish standalone single file (self-contained)
+        shell: pwsh
+        run: |
+          dotnet publish src/MultDnstt.App/MultDnstt.App.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:DebugType=embedded `
+            -p:Version=${{ steps.version.outputs.version }} `
+            -o dist/standalone -v q --nologo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package zip archives
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path dist/packages | Out-Null
+          Compress-Archive -Path "dist/framework/*" -DestinationPath "dist/packages/multdnstt-$v-win-x64-framework-dependent.zip" -Force
+          Compress-Archive -Path "dist/standalone/*" -DestinationPath "dist/packages/multdnstt-$v-win-x64-standalone.zip" -Force
+          Get-ChildItem dist/packages | ForEach-Object { "{0}  ({1:N0} bytes)" -f $_.Name, $_.Length }
+
+      - name: Upload client packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: multdnstt-win-x64
+          path: dist/packages/*.zip
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # 3. Publish a GitHub Release for v* tags with both packages
+  # ---------------------------------------------------------------------------
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: app
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download client packages
+        uses: actions/download-artifact@v4
+        with:
+          name: multdnstt-win-x64
+          path: dist/packages
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            dist/packages/*.zip

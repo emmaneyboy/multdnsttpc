@@ -1,0 +1,177 @@
+﻿<UserControl x:Class="MultDnstt.Views.DiagnosticsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,6,18,0">
+        <StackPanel MaxWidth="980">
+
+            <Border Style="{StaticResource Card}" Margin="0,0,8,14">
+                <StackPanel>
+                    <TextBlock Text="Reachability test" Style="{StaticResource CardTitle}" />
+                    <TextBlock Text="Measures round-trip time per tunnel and per resolver without interrupting active sessions." Style="{StaticResource Caption}" Margin="0,2,0,12" />
+                    <TextBlock Text="Keep-alive / probe target" Style="{StaticResource LabelText}" />
+                    <TextBox Text="{Binding DiagnosticsTarget, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource InputBox}" Margin="0,5,0,0" />
+                    <TextBlock Text="An SSH direct-tcpip channel is opened to this host and port through each tunnel." Style="{StaticResource Caption}" Margin="0,4,0,10" />
+                    <Button Content="{Binding PingButtonText}" Click="Run_Click" Style="{StaticResource PrimaryButton}" IsEnabled="{Binding CanRunPing}" MinWidth="180" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+
+            <!-- Overall -->
+            <Border Style="{StaticResource Card}" Margin="0,0,8,14" Visibility="{Binding HasPingReport, Converter={StaticResource BoolVis}}">
+                <StackPanel>
+                    <TextBlock Text="Overall" Style="{StaticResource CardTitle}" Margin="0,0,0,8" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Ellipse Grid.Column="0" Width="12" Height="12" VerticalAlignment="Center"
+                                 Fill="{Binding PingOverallKind, Converter={StaticResource KindBrush}, ConverterParameter=fg}" />
+                        <StackPanel Grid.Column="1" Margin="10,0,10,0">
+                            <TextBlock Text="{Binding PingOverallTitle}" Style="{StaticResource RowTitle}" />
+                            <TextBlock Text="{Binding PingOverallMessage}" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Text="{Binding PingOverallRtt}" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="NoWrap" />
+                    </Grid>
+                    <Border Style="{StaticResource Divider}" Margin="0,10,0,8" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="110" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Target" Style="{StaticResource Muted}" Margin="0,0,0,4" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding PingTargetText}" Margin="0,0,0,4" />
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Duration" Style="{StaticResource Muted}" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PingDurationText}" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Clones -->
+            <TextBlock Text="Tunnels" FontSize="14" FontWeight="SemiBold" Margin="2,0,0,8"
+                       Visibility="{Binding HasPingClones, Converter={StaticResource BoolVis}}" />
+            <ItemsControl ItemsSource="{Binding PingCloneRows}" Margin="0,0,8,0">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,8" Padding="14,11">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource ChipBorder}" VerticalAlignment="Center"
+                                            Background="{Binding StateKind, Converter={StaticResource KindBrush}}">
+                                        <TextBlock Text="{Binding StateLabel}" FontSize="11" FontWeight="SemiBold" TextWrapping="NoWrap"
+                                                   Foreground="{Binding StateKind, Converter={StaticResource KindBrush}, ConverterParameter=fg}" />
+                                    </Border>
+                                    <TextBlock Grid.Column="1" Text="{Binding Name}" Margin="10,0,8,0" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="2" Text="{Binding ResultText}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="NoWrap"
+                                               Foreground="{Binding ErrorBrushKey, Converter={StaticResource BrushKey}}" />
+                                </Grid>
+                                <TextBlock Text="{Binding Error}" Foreground="{DynamicResource ErrorBrush}" FontSize="11.5" Margin="0,6,0,0"
+                                           Visibility="{Binding HasError, Converter={StaticResource BoolVis}}" />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- Resolvers -->
+            <TextBlock Text="Resolvers" FontSize="14" FontWeight="SemiBold" Margin="2,0,0,8"
+                       Visibility="{Binding HasPingResolvers, Converter={StaticResource BoolVis}}" />
+            <ItemsControl ItemsSource="{Binding PingResolverRows}" Margin="0,0,8,0">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,8" Padding="14,11">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                        <TextBlock Text="{Binding Name}" Style="{StaticResource RowTitle}" />
+                                        <TextBlock Text="{Binding SubText}" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{Binding ResultText}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="NoWrap"
+                                               Foreground="{Binding ResultBrushKey, Converter={StaticResource BrushKey}}" />
+                                </Grid>
+                                <TextBlock Text="{Binding Error}" Foreground="{DynamicResource ErrorBrush}" FontSize="11.5" Margin="0,6,0,0"
+                                           Visibility="{Binding HasError, Converter={StaticResource BoolVis}}" />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- UDP gateway -->
+            <Border Style="{StaticResource Card}" Margin="0,8,8,14">
+                <StackPanel>
+                    <TextBlock Text="UDP gateway" Style="{StaticResource CardTitle}" Margin="0,0,0,8" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Enabled" Style="{StaticResource Muted}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding UdpgwEnabledText}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Pinned tunnel" Style="{StaticResource Muted}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding UdpgwPinnedTextLong}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Datagrams" Style="{StaticResource Muted}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding UdpgwDatagramsText}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="Failovers" Style="{StaticResource Muted}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding UdpgwFailoversText}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="Active sessions" Style="{StaticResource Muted}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding UdpgwActiveSessionsText}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="5" Grid.Column="0" Text="Local bridge" Style="{StaticResource Muted}" />
+                        <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding UdpgwLocalBridgeText}" Style="{StaticResource Mono}" />
+                    </Grid>
+                    <TextBlock Text="{Binding UdpgwLastError}" Foreground="{DynamicResource ErrorBrush}" FontSize="11.5" Margin="0,8,0,0"
+                               Visibility="{Binding HasUdpgwError, Converter={StaticResource BoolVis}}" />
+                    <TextBlock Text="UDP traffic is pinned to one healthy tunnel at a time and fails over automatically if that tunnel degrades." Style="{StaticResource Caption}" Margin="0,10,0,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- PC transport status -->
+            <Border Style="{StaticResource Card}" Margin="0,0,8,14">
+                <StackPanel>
+                    <TextBlock Text="Windows transport" Style="{StaticResource CardTitle}" Margin="0,0,0,8" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="130" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Traffic mode" Style="{StaticResource Muted}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding ModeLabel}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="TUN adapter" Style="{StaticResource Muted}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding TunAdapterText}" Style="{StaticResource Mono}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Privileges" Style="{StaticResource Muted}" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding ElevationHint}" />
+                    </Grid>
+                    <TextBlock Text="{Binding ProxyHint}" Style="{StaticResource Muted}" Margin="0,10,0,0" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock Text=" " Style="{StaticResource Caption}" Margin="0,0,0,10" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

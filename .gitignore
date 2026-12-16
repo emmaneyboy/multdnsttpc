@@ -1,0 +1,17 @@
+# Build outputs
+dist/
+src/**/bin/
+src/**/obj/
+tools/**/bin/
+tools/**/obj/
+
+# Engine build output (multdnstt-engine.exe + downloaded wintun.dll).
+# The GitHub workflow builds the sidecar and fetches wintun.dll automatically;
+# build.ps1 does the same locally.
+engine/bin/
+
+# IDE / user files
+.vs/
+*.user
+*.suo
+*.DotSettings.user

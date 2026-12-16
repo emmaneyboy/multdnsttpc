@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>multdnstt</AssemblyName>
+    <RootNamespace>MultDnstt</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <Version>1.1.0</Version>
+    <Product>multdnstt</Product>
+    <AssemblyTitle>multdnstt</AssemblyTitle>
+    <Description>Multi-tunnel dnstt + SSH + SOCKS5 client for Windows</Description>
+    <Company>multdnstt</Company>
+    <Copyright>multdnstt</Copyright>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CA1416;WFO5001</NoWarn>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Single-file publish settings (used by `dotnet publish -r win-x64 -p:PublishSingleFile=true`) -->
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <!-- Compression is only supported for self-contained single-file bundles. -->
+    <EnableCompressionInSingleFile Condition="'$(SelfContained)' == 'true'">true</EnableCompressionInSingleFile>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+  <!-- WinForms is only used for the tray icon; keep its namespaces out of the
+       implicit global usings so they never clash with WPF types. -->
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <!-- The Go sidecar and Wintun are embedded in the app assembly and extracted
+       to %LOCALAPPDATA%\multdnstt\engine\<version> at runtime, so the published
+       executable works as a single file. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\engine\bin\multdnstt-engine.exe" LogicalName="multdnstt-engine.exe" Condition="Exists('..\..\engine\bin\multdnstt-engine.exe')" />
+    <EmbeddedResource Include="..\..\engine\bin\wintun.dll" LogicalName="wintun.dll" Condition="Exists('..\..\engine\bin\wintun.dll')" />
+    <Resource Include="Assets\app.ico" />
+  </ItemGroup>
+
+</Project>

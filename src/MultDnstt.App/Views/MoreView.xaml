@@ -1,0 +1,74 @@
+<UserControl x:Class="MultDnstt.Views.MoreView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,6,18,0">
+        <StackPanel MaxWidth="980">
+
+            <Border Style="{StaticResource Card}" Margin="0,0,8,14">
+                <StackPanel>
+                    <TextBlock Text="Utilities" Style="{StaticResource CardTitle}" />
+                    <TextBlock Text="Diagnostics, logs and application settings." Style="{StaticResource Caption}" Margin="0,2,0,12" />
+
+                    <Button Click="Navigate_Click" Tag="diagnostics" AutomationProperties.Name="Diagnostics" Style="{StaticResource OutlineButton}" HorizontalContentAlignment="Left" Padding="14,10" Margin="0,0,0,8">
+                        <StackPanel>
+                            <TextBlock Text="Diagnostics" FontWeight="SemiBold" />
+                            <TextBlock Text="Measure latency per tunnel and per resolver through the live connection" Style="{StaticResource Caption}" />
+                        </StackPanel>
+                    </Button>
+                    <Button Click="Navigate_Click" Tag="logs" AutomationProperties.Name="Live logs" Style="{StaticResource OutlineButton}" HorizontalContentAlignment="Left" Padding="14,10" Margin="0,0,0,8">
+                        <StackPanel>
+                            <TextBlock Text="Live logs" FontWeight="SemiBold" />
+                            <TextBlock Text="Filter by level, search, pause, copy and save" Style="{StaticResource Caption}" />
+                        </StackPanel>
+                    </Button>
+                    <Button Click="Navigate_Click" Tag="settings" AutomationProperties.Name="Settings" Style="{StaticResource OutlineButton}" HorizontalContentAlignment="Left" Padding="14,10">
+                        <StackPanel>
+                            <TextBlock Text="Settings" FontWeight="SemiBold" />
+                            <TextBlock Text="Traffic mode, DNS tunnel, load balancing, transport and interface" Style="{StaticResource Caption}" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}" Margin="0,0,8,14">
+                <StackPanel>
+                    <TextBlock Text="Background operation" Style="{StaticResource CardTitle}" />
+                    <TextBlock Text="When minimized, multdnstt keeps running in the notification area with its tunnel active. Closing the window asks whether to stay, minimize or quit. The application runs with administrator privileges, so quitting also disconnects the tunnel, removes the Wintun adapter and restores system proxy settings." Style="{StaticResource Muted}" Margin="0,6,0,0" />
+                    <TextBlock Text="Windows proxy settings are backed up before connecting and restored on disconnect, exit, crash recovery or the next launch." Style="{StaticResource Muted}" Margin="0,6,0,0" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}" Margin="0,0,8,14">
+                <StackPanel>
+                    <TextBlock Text="About" Style="{StaticResource CardTitle}" Margin="0,0,0,10" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Application" Style="{StaticResource Muted}" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding AppVersionText}" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Engine version" Style="{StaticResource Muted}" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding EngineVersion}" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Interface" Style="{StaticResource Muted}" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Text="WPF · .NET 10 · MVVM" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="Engine" Style="{StaticResource Muted}" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Text="dnstt · SSH · SOCKS5 · UDP gateway · tun2socks / Wintun" Margin="0,0,0,6" />
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="Configuration" Style="{StaticResource Muted}" />
+                        <TextBlock Grid.Row="4" Grid.Column="1" Text="%APPDATA%\multdnstt\state.json" Style="{StaticResource Mono}" />
+                    </Grid>
+                    <TextBlock Text="All local services listen on 127.0.0.1 only: SOCKS5 127.0.0.1:10808, HTTP proxy 127.0.0.1:10809 and UDP gateway 127.0.0.1:7300." Style="{StaticResource Caption}" Margin="0,10,0,0" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock Text=" " Style="{StaticResource Caption}" Margin="0,0,0,10" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
