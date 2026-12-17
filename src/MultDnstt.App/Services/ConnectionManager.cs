@@ -63,6 +63,8 @@ public sealed class ConnectionManager
     public bool IsElevated { get; } = WindowsElevation.IsAdministrator();
     public VpnState State => _state;
     public bool TunActive => _tunActive;
+    /// <summary>The shared link in use while a link-mode session is active or starting, otherwise null.</summary>
+    public RemoteProxy? ActiveRemote { get; private set; }
     /// <summary>Adapter name of the active TUN session (multdnstt-&lt;8 hex&gt;), or null.</summary>
     public string? ActiveTunAdapter { get; private set; }
     public event Action<VpnState>? StateChanged;
@@ -170,6 +172,7 @@ public sealed class ConnectionManager
                 return;
             }
             _activeMode = launch.Mode;
+            ActiveRemote = launch.Remote;
             _proxyApplied = false;
             _tunActive = false;
             _bindIfIndex = 0;
@@ -376,6 +379,7 @@ public sealed class ConnectionManager
         try { await _engine.StopEngineAsync().ConfigureAwait(false); } catch { /* ignore */ }
         try { await _engine.CloseEngineAsync().ConfigureAwait(false); } catch { /* ignore */ }
         _activeMode = null;
+        ActiveRemote = null;
     }
 
     private void Fail(string message)
@@ -429,6 +433,7 @@ public sealed class ConnectionManager
         try { await _engine.StopEngineAsync().ConfigureAwait(false); } catch (Exception ex) { _logs.Local("warn", "vpn", "engine stop: " + ex.Message); }
         try { await _engine.CloseEngineAsync().ConfigureAwait(false); } catch (Exception ex) { _logs.Local("warn", "vpn", "engine close: " + ex.Message); }
         _activeMode = null;
+        ActiveRemote = null;
     }
 
     /// <summary>Full reconnect (used by the tray/notification "Reconnect" action).</summary>

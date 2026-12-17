@@ -1448,6 +1448,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     // ------------------------------------------------------------------
 
     public bool IsVpnActive => Vpn.IsActive;
+    /// <summary>True while connected through a shared socks5:// link (no local engine, tunnels or counters).</summary>
+    public bool IsLinkMode => Vpn.IsActive && _conn.ActiveRemote != null;
+    public bool ShowEnginePanels => !IsLinkMode;
     public bool IsVpnConnected => Vpn.Phase == VpnPhase.Connected;
     public bool IsConnecting => Vpn.Phase == VpnPhase.Connecting;
     public bool IsVpnError => Vpn.Phase == VpnPhase.Error;
@@ -1474,8 +1477,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             {
                 case VpnPhase.Connected:
                     var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    if (_conn.ActiveRemote is { } link)
+                        return $"Via shared link {link.Host}:{link.Port} · up for {Fmt.Duration(now - Vpn.Since)}";
                     return $"Session active for {Fmt.Duration(now - Vpn.Since)} · {Vpn.CloneCount} tunnel{(Vpn.CloneCount == 1 ? "" : "s")}";
                 case VpnPhase.Connecting:
+                    if (_conn.ActiveRemote != null) return "Connecting to the shared link…";
                     return "Negotiating the DNS tunnel and SSH session…";
                 case VpnPhase.Error:
                     return Vpn.Message;
@@ -1489,7 +1495,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public string SidebarStatusTitle => VpnStatusTitle;
     public string SidebarStatusDetail => Vpn.Phase switch
     {
-        VpnPhase.Connected => $"↑ {TxRateText}  ↓ {RxRateText}",
+        VpnPhase.Connected => _conn.ActiveRemote != null ? "Shared link" : $"↑ {TxRateText}  ↓ {RxRateText}",
         VpnPhase.Connecting => "Establishing tunnel…",
         VpnPhase.Error => "Connection error",
         _ => Options.TrafficMode(Settings.TrafficMode).Label,
@@ -1502,7 +1508,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _ => "neutral",
     };
 
-    public string ModeLabel => Options.TrafficMode(Settings.TrafficMode).Label;
+    public string ModeLabel => IsLinkMode ? "Shared link (TUN)" : Options.TrafficMode(Settings.TrafficMode).Label;
     public string ModeDescription => Options.TrafficMode(Settings.TrafficMode).Description;
     public string StrategyLabel => Options.Strategy(Settings.Strategy).Label;
     public string StrategyDescription => Options.Strategy(Settings.Strategy).Description;

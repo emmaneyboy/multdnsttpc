@@ -102,15 +102,15 @@
                             <TextBlock Text="TRAFFIC MODE" Style="{StaticResource MetaLabel}" />
                             <TextBlock Text="{Binding ModeLabel}" Style="{StaticResource MetaValue}" />
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                        <StackPanel Grid.Column="1" Margin="0,0,10,0" Visibility="{Binding ShowEnginePanels, Converter={StaticResource BoolVis}}">
                             <TextBlock Text="LOAD BALANCING" Style="{StaticResource MetaLabel}" />
                             <TextBlock Text="{Binding StrategyLabel}" Style="{StaticResource MetaValue}" />
                         </StackPanel>
-                        <StackPanel Grid.Column="2" Margin="0,0,10,0">
+                        <StackPanel Grid.Column="2" Margin="0,0,10,0" Visibility="{Binding ShowEnginePanels, Converter={StaticResource BoolVis}}">
                             <TextBlock Text="SOCKS5 ENDPOINT" Style="{StaticResource MetaLabel}" />
                             <TextBlock Text="{Binding SocksEndpoint}" Style="{StaticResource MetaValue}" FontFamily="Cascadia Mono, Consolas" />
                         </StackPanel>
-                        <StackPanel Grid.Column="3" Margin="0,0,10,0">
+                        <StackPanel Grid.Column="3" Margin="0,0,10,0" Visibility="{Binding ShowEnginePanels, Converter={StaticResource BoolVis}}">
                             <TextBlock Text="HTTP PROXY" Style="{StaticResource MetaLabel}" />
                             <TextBlock Text="{Binding HttpEndpoint}" Style="{StaticResource MetaValue}" FontFamily="Cascadia Mono, Consolas" />
                         </StackPanel>
@@ -173,7 +173,7 @@
                 <StackPanel Grid.Column="0">
 
                     <!-- Traffic -->
-                    <Border Style="{StaticResource CardBlock}">
+                    <Border Style="{StaticResource CardBlock}" Visibility="{Binding ShowEnginePanels, Converter={StaticResource BoolVis}}">
                         <StackPanel>
                             <Grid Margin="0,0,0,10">
                                 <StackPanel>
@@ -217,7 +217,7 @@
                     </Border>
 
                     <!-- Tunnels -->
-                    <Border Style="{StaticResource CardBlock}">
+                    <Border Style="{StaticResource CardBlock}" Visibility="{Binding ShowEnginePanels, Converter={StaticResource BoolVis}}">
                         <StackPanel>
                             <Grid Margin="0,0,0,8">
                                 <StackPanel>
@@ -275,7 +275,7 @@
                 <StackPanel Grid.Column="2">
 
                     <!-- Session summary -->
-                    <Border Style="{StaticResource CardBlock}">
+                    <Border Style="{StaticResource CardBlock}" Visibility="{Binding ShowEnginePanels, Converter={StaticResource BoolVis}}">
                         <StackPanel>
                             <TextBlock Text="Session" Style="{StaticResource CardTitle}" Margin="0,0,0,10" />
                             <Grid Margin="0,0,0,7">
@@ -311,7 +311,7 @@
                     </Border>
 
                     <!-- Hotshare -->
-                    <Border Style="{StaticResource CardBlock}">
+                    <Border Style="{StaticResource CardBlock}" Visibility="{Binding ShowEnginePanels, Converter={StaticResource BoolVis}}">
                         <StackPanel>
                             <Grid>
                                 <StackPanel>
@@ -383,11 +383,11 @@
                     <Border Style="{StaticResource CardBlock}">
                         <StackPanel>
                             <TextBlock Text="Local endpoints" Style="{StaticResource CardTitle}" Margin="0,0,0,10" />
-                            <Grid Margin="0,0,0,6">
+                            <Grid Margin="0,0,0,6" Visibility="{Binding ShowEnginePanels, Converter={StaticResource BoolVis}}">
                                 <TextBlock Text="SOCKS5" Style="{StaticResource SessionLabel}" />
                                 <TextBlock Text="{Binding SocksEndpoint}" Style="{StaticResource SessionValue}" FontFamily="Cascadia Mono, Consolas" />
                             </Grid>
-                            <Grid Margin="0,0,0,6">
+                            <Grid Margin="0,0,0,6" Visibility="{Binding ShowEnginePanels, Converter={StaticResource BoolVis}}">
                                 <TextBlock Text="HTTP proxy" Style="{StaticResource SessionLabel}" />
                                 <TextBlock Text="{Binding HttpEndpoint}" Style="{StaticResource SessionValue}" FontFamily="Cascadia Mono, Consolas" />
                             </Grid>
@@ -400,7 +400,7 @@
                                 <TextBlock Text="{Binding ElevationHint}" Style="{StaticResource SessionValue}" />
                             </Grid>
                             <Border Style="{StaticResource Divider}" Margin="0,3,0,8" />
-                            <TextBlock Text="{Binding ProxyHint}" Style="{StaticResource Caption}" />
+                            <TextBlock Visibility="{Binding ShowEnginePanels, Converter={StaticResource BoolVis}}" Text="{Binding ProxyHint}" Style="{StaticResource Caption}" />
                         </StackPanel>
                     </Border>
                 </StackPanel>
