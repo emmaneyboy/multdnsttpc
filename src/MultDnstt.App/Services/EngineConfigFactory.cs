@@ -82,11 +82,15 @@ public static class EngineConfigFactory
     {
         var resolved = Resolve(state);
         var s = state.Settings;
+        var socksPort = Math.Clamp(s.SocksPort, 1024, 65534);
+        var shareMode = s.HotshareEnabled && string.Equals(s.HotshareAuthMode, "userpass", StringComparison.OrdinalIgnoreCase) &&
+                        (!string.IsNullOrWhiteSpace(s.HotshareUsername) || !string.IsNullOrWhiteSpace(s.HotsharePassword))
+            ? "userpass" : "none";
         return new EngineConfig
         {
             Strategy = s.Strategy,
             SocksHost = "127.0.0.1",
-            SocksPort = Math.Clamp(s.SocksPort, 1024, 65535),
+            SocksPort = socksPort,
             UdpgwEnabled = s.UdpgwEnabled,
             UdpgwPort = Math.Clamp(s.UdpgwPort, 1024, 65535),
             UdpgwRemote = "127.0.0.1:7300",
@@ -110,6 +114,20 @@ public static class EngineConfigFactory
             KcpNoDelay = s.KcpNoDelay,
             DnsPollIntervalMs = Math.Clamp(s.DnsPollIntervalMs, 100, 5000),
             DnsMaxPollIntervalMs = Math.Clamp(s.DnsMaxPollIntervalMs, 1000, 60000),
+            ProbeOnConnect = s.ProbeOnConnect,
+            Share = new EngineShareConfig
+            {
+                Enabled = s.HotshareEnabled,
+                Bind = "0.0.0.0",
+                SocksPort = socksPort,
+                HttpPort = socksPort + 1,
+                Auth = new EngineShareAuth
+                {
+                    Mode = shareMode,
+                    Username = shareMode == "userpass" ? (s.HotshareUsername ?? "").Trim() : "",
+                    Password = shareMode == "userpass" ? s.HotsharePassword : "",
+                },
+            },
             Clones = resolved.Select(r => new EngineClone
             {
                 Id = r.Spec.Id,

@@ -21,6 +21,32 @@ const (
 	StrategyAdaptive   = "adaptive"
 )
 
+// Share authentication modes. Authentication is only enforced while LAN
+// sharing is enabled; loopback-only listeners never require credentials so the
+// Windows system-proxy path keeps working when sharing is off.
+const (
+	ShareAuthNone     = "none"
+	ShareAuthUserPass = "userpass"
+)
+
+// ShareAuthConfig is the optional username/password protection for shared
+// SOCKS5 and HTTP bridge listeners.
+type ShareAuthConfig struct {
+	Mode     string `json:"mode"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// ShareConfig controls whether the local SOCKS5/HTTP listeners stay on
+// loopback or are exposed on the LAN (Hotshare).
+type ShareConfig struct {
+	Enabled   bool            `json:"enabled"`
+	Bind      string          `json:"bind"`
+	SocksPort int             `json:"socksPort"`
+	HttpPort  int             `json:"httpPort"`
+	Auth      ShareAuthConfig `json:"auth"`
+}
+
 // ResolverConfig is one reusable DNS resolver assigned to a clone.
 type ResolverConfig struct {
 	ID      string `json:"id"`
@@ -77,6 +103,8 @@ type Config struct {
 	KCPNoDelay           bool   `json:"kcpNoDelay"`
 	DNSPollIntervalMs    int    `json:"dnsPollIntervalMs"`
 	DNSMaxPollIntervalMs int    `json:"dnsMaxPollIntervalMs"`
+	ProbeOnConnect       bool   `json:"probeOnConnect"`
+	Share                ShareConfig `json:"share"`
 
 	Clones []CloneConfig `json:"clones"`
 }
@@ -86,6 +114,7 @@ type Config struct {
 // zero value, so they are seeded before Unmarshal instead of in applyDefaults.
 func defaultConfig() Config {
 	return Config{
+		Strategy:             StrategyAdaptive,
 		SendBufferKB:         1024,
 		RecvBufferKB:         4096,
 		Cipher:               "auto",
@@ -95,6 +124,11 @@ func defaultConfig() Config {
 		KCPNoDelay:           false,
 		DNSPollIntervalMs:    500,
 		DNSMaxPollIntervalMs: 10000,
+		ProbeOnConnect:       true,
+		Share: ShareConfig{
+			Bind: "0.0.0.0",
+			Auth: ShareAuthConfig{Mode: ShareAuthNone},
+		},
 	}
 }
 
@@ -154,12 +188,87 @@ func (c *Config) applyDefaults() {
 		c.DNSMaxPollIntervalMs = c.DNSPollIntervalMs
 	}
 	c.DNSMaxPollIntervalMs = clampInt(c.DNSMaxPollIntervalMs, c.DNSPollIntervalMs, 60000)
+	c.Share.applyDefaults(c.SocksPort)
 
 	c.Strategy = normalizeStrategy(c.Strategy)
 	c.LogLevel = normalizeLevel(c.LogLevel)
 	for i := range c.Clones {
 		c.Clones[i].applyDefaults()
 	}
+}
+
+func (s *ShareConfig) applyDefaults(socksPort int) {
+	s.Bind = strings.TrimSpace(s.Bind)
+	if s.Bind == "" {
+		s.Bind = "0.0.0.0"
+	}
+	if socksPort <= 0 || socksPort > 65535 {
+		socksPort = 10808
+	}
+	if s.SocksPort <= 0 || s.SocksPort > 65535 {
+		s.SocksPort = socksPort
+	}
+	if s.HttpPort <= 0 || s.HttpPort > 65535 {
+		if s.SocksPort < 65535 {
+			s.HttpPort = s.SocksPort + 1
+		} else {
+			s.HttpPort = 10809
+		}
+	}
+	s.Auth.Mode = strings.ToLower(strings.TrimSpace(s.Auth.Mode))
+	switch s.Auth.Mode {
+	case "", "none", "off", "disabled":
+		s.Auth.Mode = ShareAuthNone
+	case "password", "token", "basic", "user-pass":
+		s.Auth.Mode = ShareAuthUserPass
+	}
+	s.Auth.Username = strings.TrimSpace(s.Auth.Username)
+}
+
+// effectiveSocksHost returns the bind host for the SOCKS5 listener. Sharing
+// disabled always means loopback only, regardless of a stale socksHost field.
+func (c Config) effectiveSocksHost() string {
+	if c.Share.Enabled {
+		if bind := strings.TrimSpace(c.Share.Bind); bind != "" {
+			return bind
+		}
+		return "0.0.0.0"
+	}
+	return "127.0.0.1"
+}
+
+func (c Config) effectiveSocksPort() int {
+	if c.Share.Enabled && c.Share.SocksPort > 0 && c.Share.SocksPort <= 65535 {
+		return c.Share.SocksPort
+	}
+	if c.SocksPort > 0 && c.SocksPort <= 65535 {
+		return c.SocksPort
+	}
+	return 10808
+}
+
+// effectiveShareAuth reports whether credentials are required and returns
+// them. Auth is only active while sharing is enabled: loopback listeners must
+// remain usable by the Windows system proxy and local apps.
+func (c Config) effectiveShareAuth() (bool, string, string) {
+	if !c.Share.Enabled {
+		return false, "", ""
+	}
+	a := c.Share.Auth
+	if a.Mode == "" || a.Mode == ShareAuthNone {
+		return false, "", ""
+	}
+	if a.Username == "" && a.Password == "" {
+		return false, "", ""
+	}
+	return true, a.Username, a.Password
+}
+
+func (c Config) shareAuthLabel() string {
+	if enabled, _, _ := c.effectiveShareAuth(); enabled {
+		return ShareAuthUserPass
+	}
+	return ShareAuthNone
 }
 
 func (c *Config) validate() error {
@@ -173,7 +282,7 @@ func (c *Config) validate() error {
 		}
 		seen[c.Clones[i].ID] = true
 	}
-	if _, err := url.Parse("http://" + net.JoinHostPort(c.SocksHost, strconv.Itoa(c.SocksPort))); err != nil {
+	if _, err := url.Parse("http://" + net.JoinHostPort(c.effectiveSocksHost(), strconv.Itoa(c.effectiveSocksPort()))); err != nil {
 		return fmt.Errorf("invalid socks address: %w", err)
 	}
 	return nil
@@ -252,7 +361,9 @@ func normalizeStrategy(s string) string {
 	case StrategyAdaptive, "smart", "auto":
 		return StrategyAdaptive
 	default:
-		return StrategyRoundRobin
+		// Adaptive is the recommended default: it blends latency, load,
+		// failures, weight and short-term throughput.
+		return StrategyAdaptive
 	}
 }
 
@@ -305,6 +416,7 @@ func (c Config) transportFingerprint() string {
 		DNSPollIntervalMs    int
 		DNSMaxPollIntervalMs int
 		UTLS                 string
+		ProbeOnConnect       bool
 	}{
 		SendBufferKB:         c.SendBufferKB,
 		RecvBufferKB:         c.RecvBufferKB,
@@ -315,6 +427,32 @@ func (c Config) transportFingerprint() string {
 		DNSPollIntervalMs:    c.DNSPollIntervalMs,
 		DNSMaxPollIntervalMs: c.DNSMaxPollIntervalMs,
 		UTLS:                 c.UTLS,
+		ProbeOnConnect:       c.ProbeOnConnect,
+	}
+	data, _ := json.Marshal(payload)
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// listenerFingerprint covers only settings that affect the local SOCKS
+// listener (bind host/port and effective share auth). Share/transport changes
+// that do not touch the listener keep running tunnels untouched.
+func (c Config) listenerFingerprint() string {
+	authEnabled, authUser, authPass := c.effectiveShareAuth()
+	payload := struct {
+		ShareEnabled bool
+		Host         string
+		Port         int
+		AuthEnabled  bool
+		AuthUser     string
+		AuthPass     string
+	}{
+		ShareEnabled: c.Share.Enabled,
+		Host:         c.effectiveSocksHost(),
+		Port:         c.effectiveSocksPort(),
+		AuthEnabled:  authEnabled,
+		AuthUser:     authUser,
+		AuthPass:     authPass,
 	}
 	data, _ := json.Marshal(payload)
 	sum := sha256.Sum256(data)

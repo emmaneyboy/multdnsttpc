@@ -30,9 +30,25 @@ public sealed class EngineClone
     public string KeepAliveTarget { get; set; } = "";
 }
 
+public sealed class EngineShareAuth
+{
+    public string Mode { get; set; } = "none";
+    public string Username { get; set; } = "";
+    public string Password { get; set; } = "";
+}
+
+public sealed class EngineShareConfig
+{
+    public bool Enabled { get; set; }
+    public string Bind { get; set; } = "0.0.0.0";
+    public int SocksPort { get; set; } = 10808;
+    public int HttpPort { get; set; } = 10809;
+    public EngineShareAuth Auth { get; set; } = new();
+}
+
 public sealed class EngineConfig
 {
-    public string Strategy { get; set; } = "round_robin";
+    public string Strategy { get; set; } = "adaptive";
     public string SocksHost { get; set; } = "127.0.0.1";
     public int SocksPort { get; set; } = 10808;
     public bool UdpgwEnabled { get; set; } = true;
@@ -56,6 +72,8 @@ public sealed class EngineConfig
     public bool KcpNoDelay { get; set; } = false;
     public int DnsPollIntervalMs { get; set; } = 500;
     public int DnsMaxPollIntervalMs { get; set; } = 10000;
+    public bool ProbeOnConnect { get; set; } = true;
+    public EngineShareConfig Share { get; set; } = new();
     public List<EngineClone> Clones { get; set; } = new();
 }
 
@@ -70,6 +88,7 @@ public sealed class CloneSnapshot
     public int Priority { get; set; }
     public int Weight { get; set; } = 1;
     public string Resolver { get; set; } = "";
+    public string ResolverKey { get; set; } = "";
     public long LatencyMs { get; set; }
     public long TxBytes { get; set; }
     public long RxBytes { get; set; }
@@ -78,22 +97,64 @@ public sealed class CloneSnapshot
     public long ActiveConns { get; set; }
     public long TotalConns { get; set; }
     public int Failures { get; set; }
+    public int SoftFailures { get; set; }
+    public long Score { get; set; }
+    public long ResolverScore { get; set; }
     public string LastError { get; set; } = "";
     public long UptimeMs { get; set; }
 
     public long TotalBytes => TxBytes + RxBytes;
 }
 
+public sealed class ResolverSnapshot
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Address { get; set; } = "";
+    public string Type { get; set; } = "";
+    public string Key { get; set; } = "";
+    public long Score { get; set; }
+    public long RttMs { get; set; }
+    public bool Healthy { get; set; }
+    public double SuccessRate { get; set; }
+    public long Successes { get; set; }
+    public long Failures { get; set; }
+    public long Timeouts { get; set; }
+    public int SoftFailures { get; set; }
+    public int ConsecutiveFailures { get; set; }
+    public int InUse { get; set; }
+    public string LastError { get; set; } = "";
+    public long LastCheckedMs { get; set; }
+    public long LastOkMs { get; set; }
+}
+
+public sealed class ShareSnapshot
+{
+    public bool Enabled { get; set; }
+    public bool Active { get; set; }
+    public string Bind { get; set; } = "";
+    public string SocksAddr { get; set; } = "";
+    public int SocksPort { get; set; }
+    public string HttpAddr { get; set; } = "";
+    public int HttpPort { get; set; }
+    public bool HttpRunning { get; set; }
+    public string AuthMode { get; set; } = "none";
+    public bool HasAuth { get; set; }
+}
+
 public sealed class UdpGwSnapshot
 {
     public bool Enabled { get; set; }
+    public string Health { get; set; } = "";
     public string PinnedCloneId { get; set; } = "";
     public string PinnedCloneName { get; set; } = "";
+    public string PinnedCloneState { get; set; } = "";
     public long Datagrams { get; set; }
     public long Failovers { get; set; }
     public int ActiveSessions { get; set; }
     public string LocalAddr { get; set; } = "";
     public string LastError { get; set; } = "";
+    public long PinnedSinceMs { get; set; }
 }
 
 public sealed class EngineSnapshot
@@ -103,6 +164,7 @@ public sealed class EngineSnapshot
     public long StartedAtMs { get; set; }
     public string Strategy { get; set; } = "";
     public string SocksAddr { get; set; } = "";
+    public ShareSnapshot Share { get; set; } = new();
     public int Healthy { get; set; }
     public int Active { get; set; }
     public int Total { get; set; }
@@ -114,6 +176,7 @@ public sealed class EngineSnapshot
     public long TotalConns { get; set; }
     public UdpGwSnapshot Udpgw { get; set; } = new();
     public List<CloneSnapshot> Clones { get; set; } = new();
+    public List<ResolverSnapshot> Resolvers { get; set; } = new();
 
     public long TotalBytes => TotalTxBytes + TotalRxBytes;
 }
@@ -126,6 +189,7 @@ public sealed class ReconcileReport
     public int Kept { get; set; }
     public int Removed { get; set; }
     public bool SocksRebound { get; set; }
+    public bool HttpProxyRebounded { get; set; }
     public string Message { get; set; } = "";
 }
 
@@ -162,6 +226,12 @@ public sealed class PingClone
     public string Error { get; set; } = "";
     public string Target { get; set; } = "";
     public long UptimeMs { get; set; }
+    public string Resolver { get; set; } = "";
+    public int Failures { get; set; }
+    public int SoftFailures { get; set; }
+    public long Score { get; set; }
+    public long ResolverScore { get; set; }
+    public string LastError { get; set; } = "";
 }
 
 public sealed class PingResolver
@@ -173,6 +243,13 @@ public sealed class PingResolver
     public bool Ok { get; set; }
     public long RttMs { get; set; }
     public string Error { get; set; } = "";
+    public long Score { get; set; }
+    public double SuccessRate { get; set; }
+    public long Timeouts { get; set; }
+    public int ConsecutiveFailures { get; set; }
+    public int InUse { get; set; }
+    public bool Healthy { get; set; }
+    public string LastError { get; set; } = "";
 }
 
 public sealed class PingReport

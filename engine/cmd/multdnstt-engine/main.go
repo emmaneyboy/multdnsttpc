@@ -18,7 +18,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,16 +48,25 @@ type server struct {
 	writeMu sync.Mutex
 	out     *bufio.Writer
 
-	engine      *core.Engine
-	engineRaw   string // last config JSON passed to create/updateConfig
-	socksPort   int
-	udpgwPort   int
-	httpBridge  *httpSocksBridge
-	tun         *tunManager
+	engine     *core.Engine
+	engineRaw  string // last config JSON passed to create/updateConfig
+	lc         listenerConfig
+	httpBridge *httpSocksBridge
+	tun        *tunManager
 }
 
 func newServer(out io.Writer) *server {
-	return &server{out: bufio.NewWriter(out), tun: newTunManager()}
+	return &server{
+		out: bufio.NewWriter(out),
+		tun: newTunManager(),
+		lc: listenerConfig{
+			SocksPort:   10808,
+			UdpgwPort:   7300,
+			Bind:        "127.0.0.1",
+			HttpPort:    10809,
+			AuthMode:    "none",
+		},
+	}
 }
 
 func (s *server) reply(r response) {
@@ -70,23 +81,116 @@ func (s *server) reply(r response) {
 	_ = s.out.Flush()
 }
 
-// configPorts extracts the SOCKS/UDPGW ports from a raw engine config so the
-// HTTP bridge and the TUN manager can be aligned with the engine.
-func configPorts(raw string) (socksPort, udpgwPort int) {
-	socksPort, udpgwPort = 10808, 7300
+type listenerConfig struct {
+	SocksPort    int // effective engine SOCKS listen port
+	UdpgwPort    int
+	ShareEnabled bool
+	Bind         string // effective listener bind host
+	ShareSocks   int
+	ShareHttp    int
+	HttpPort     int // effective HTTP bridge listen port
+	AuthEnabled  bool
+	AuthMode     string
+	AuthUser     string
+	AuthPass     string
+}
+
+// parseListenerConfig extracts the SOCKS/UDPGW ports and the effective share
+// (Hotshare) bind/auth configuration from a raw engine config. It mirrors the
+// defaults in core.Config so the sidecar listens on exactly the same address
+// the engine reports.
+func parseListenerConfig(raw string) listenerConfig {
+	lc := listenerConfig{
+		SocksPort: 10808,
+		UdpgwPort: 7300,
+		Bind:      "127.0.0.1",
+		ShareSocks: 10808,
+		ShareHttp: 10809,
+		HttpPort:  10809,
+		AuthMode:  "none",
+	}
 	var probe struct {
 		SocksPort int `json:"socksPort"`
 		UdpGwPort int `json:"udpgwPort"`
+		Share     struct {
+			Enabled   bool   `json:"enabled"`
+			Bind      string `json:"bind"`
+			SocksPort int    `json:"socksPort"`
+			HttpPort  int    `json:"httpPort"`
+			Auth      struct {
+				Mode     string `json:"mode"`
+				Username string `json:"username"`
+				Password string `json:"password"`
+			} `json:"auth"`
+		} `json:"share"`
 	}
-	if err := json.Unmarshal([]byte(raw), &probe); err == nil {
-		if probe.SocksPort >= 1024 && probe.SocksPort <= 65535 {
-			socksPort = probe.SocksPort
+	_ = json.Unmarshal([]byte(raw), &probe)
+	if probe.SocksPort >= 1024 && probe.SocksPort <= 65535 {
+		lc.SocksPort = probe.SocksPort
+	}
+	if probe.UdpGwPort >= 1024 && probe.UdpGwPort <= 65535 {
+		lc.UdpgwPort = probe.UdpGwPort
+	}
+	shareSocks := lc.SocksPort
+	if probe.Share.SocksPort >= 1024 && probe.Share.SocksPort <= 65535 {
+		shareSocks = probe.Share.SocksPort
+	}
+	shareHttp := 10809
+	if shareSocks < 65535 {
+		shareHttp = shareSocks + 1
+	}
+	if probe.Share.HttpPort >= 1024 && probe.Share.HttpPort <= 65535 {
+		shareHttp = probe.Share.HttpPort
+	}
+	lc.ShareSocks = shareSocks
+	lc.ShareHttp = shareHttp
+	lc.ShareEnabled = probe.Share.Enabled
+	if lc.ShareEnabled {
+		bind := strings.TrimSpace(probe.Share.Bind)
+		if bind == "" {
+			bind = "0.0.0.0"
 		}
-		if probe.UdpGwPort >= 1024 && probe.UdpGwPort <= 65535 {
-			udpgwPort = probe.UdpGwPort
+		lc.Bind = bind
+		lc.SocksPort = shareSocks
+		lc.HttpPort = shareHttp
+		mode := strings.ToLower(strings.TrimSpace(probe.Share.Auth.Mode))
+		if mode != "" && mode != "none" && mode != "off" && mode != "disabled" &&
+			(strings.TrimSpace(probe.Share.Auth.Username) != "" || probe.Share.Auth.Password != "") {
+			lc.AuthEnabled = true
+			lc.AuthMode = "userpass"
+			lc.AuthUser = strings.TrimSpace(probe.Share.Auth.Username)
+			lc.AuthPass = probe.Share.Auth.Password
+		}
+	} else {
+		lc.Bind = "127.0.0.1"
+		if lc.SocksPort < 65535 {
+			lc.HttpPort = lc.SocksPort + 1
+		} else {
+			lc.HttpPort = 10809
 		}
 	}
-	return socksPort, udpgwPort
+	return lc
+}
+
+func (lc listenerConfig) bridgeOptions() httpBridgeOptions {
+	return httpBridgeOptions{
+		BindHost:    lc.Bind,
+		Port:        lc.HttpPort,
+		SocksPort:   lc.SocksPort,
+		AuthEnabled: lc.AuthEnabled,
+		AuthUser:    lc.AuthUser,
+		AuthPass:    lc.AuthPass,
+	}
+}
+
+func bridgeConfigChanged(a, b listenerConfig) bool {
+	return a.ShareEnabled != b.ShareEnabled ||
+		a.Bind != b.Bind ||
+		a.SocksPort != b.SocksPort ||
+		a.HttpPort != b.HttpPort ||
+		a.AuthEnabled != b.AuthEnabled ||
+		a.AuthUser != b.AuthUser ||
+		a.AuthPass != b.AuthPass
 }
 
 func (s *server) handle(req request) (any, error) {
@@ -120,7 +224,7 @@ func (s *server) handle(req request) (any, error) {
 		}
 		s.engine = eng
 		s.engineRaw = p.ConfigJSON
-		s.socksPort, s.udpgwPort = configPorts(p.ConfigJSON)
+		s.lc = parseListenerConfig(p.ConfigJSON)
 		return map[string]any{"version": core.Version()}, nil
 
 	case "start":
@@ -129,8 +233,8 @@ func (s *server) handle(req request) (any, error) {
 		if s.engine == nil {
 			return nil, errors.New("engine not created")
 		}
-		// Re-read ports from the latest stored configuration.
-		s.socksPort, s.udpgwPort = configPorts(s.engineRaw)
+		// Re-read listener configuration from the latest stored config.
+		s.lc = parseListenerConfig(s.engineRaw)
 		if err := s.engine.Start(); err != nil {
 			return nil, err
 		}
@@ -138,13 +242,19 @@ func (s *server) handle(req request) (any, error) {
 			s.httpBridge.close()
 			s.httpBridge = nil
 		}
-		bridge, err := startHTTPBridge(s.socksPort)
+		bridge, err := startHTTPBridgeWithOptions(s.lc.bridgeOptions())
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "http bridge unavailable: %v\n", err)
+			fmt.Fprintf(os.Stderr, "http bridge unavailable on %s:%d: %v\n", s.lc.Bind, s.lc.HttpPort, err)
 		} else {
 			s.httpBridge = bridge
 		}
-		return map[string]any{"running": true, "httpProxyPort": s.httpPort(), "httpProxyRunning": s.httpBridge != nil}, nil
+		return map[string]any{
+			"running":          true,
+			"httpProxyPort":    s.httpPort(),
+			"httpProxyRunning": s.httpBridge != nil,
+			"shareEnabled":     s.lc.ShareEnabled,
+			"shareBind":        s.lc.Bind,
+		}, nil
 
 	case "stop":
 		s.opMu.Lock()
@@ -186,23 +296,82 @@ func (s *server) handle(req request) (any, error) {
 		if s.engine == nil {
 			return nil, errors.New("engine not created")
 		}
+		oldLC := s.lc
+		if s.engineRaw != "" {
+			oldLC = parseListenerConfig(s.engineRaw)
+		}
 		raw, err := s.engine.UpdateConfig(p.ConfigJSON)
 		if err != nil {
 			return nil, err
 		}
 		s.engineRaw = p.ConfigJSON
-		s.socksPort, s.udpgwPort = configPorts(p.ConfigJSON)
+		newLC := parseListenerConfig(p.ConfigJSON)
+		s.lc = newLC
+		httpRebound := false
+		if s.engine.IsRunning() && bridgeConfigChanged(oldLC, newLC) {
+			s.stopHTTPBridgeLocked()
+			bridge, berr := startHTTPBridgeWithOptions(newLC.bridgeOptions())
+			if berr != nil {
+				fmt.Fprintf(os.Stderr, "http bridge rebind failed on %s:%d: %v\n", newLC.Bind, newLC.HttpPort, berr)
+			} else {
+				s.httpBridge = bridge
+				httpRebound = true
+				authLabel := "none"
+				if newLC.AuthEnabled {
+					authLabel = "userpass"
+				}
+				fmt.Fprintf(os.Stderr, "listener bind change: http bridge %s:%d -> socks5://127.0.0.1:%d (share=%t, auth=%s)\n",
+					newLC.Bind, newLC.HttpPort, newLC.SocksPort, newLC.ShareEnabled, authLabel)
+			}
+		}
 		var report any
 		if err := json.Unmarshal([]byte(raw), &report); err != nil {
 			return raw, nil
+		}
+		if m, ok := report.(map[string]any); ok {
+			m["httpProxyRebounded"] = httpRebound
+			return m, nil
 		}
 		return report, nil
 
 	case "snapshot":
 		if s.engine == nil {
-			return json.RawMessage(`{"running":false,"clones":[]}`), nil
+			return json.RawMessage(`{"running":false,"clones":[],"resolvers":[],"share":{"enabled":false,"active":false}}`), nil
 		}
-		return json.RawMessage(s.engine.Snapshot()), nil
+		raw := s.engine.Snapshot()
+		dec := json.NewDecoder(strings.NewReader(raw))
+		dec.UseNumber()
+		var doc map[string]any
+		if err := dec.Decode(&doc); err != nil {
+			return json.RawMessage(raw), nil
+		}
+		lc := parseListenerConfig(s.engineRaw)
+		running := s.engine.IsRunning()
+		socksAddr, _ := doc["socksAddr"].(string)
+		if socksAddr == "" {
+			socksAddr = net.JoinHostPort(lc.Bind, strconv.Itoa(lc.SocksPort))
+		}
+		httpAddr := ""
+		httpRunning := s.httpBridge != nil
+		if s.httpBridge != nil {
+			httpAddr = s.httpBridge.addr()
+		}
+		if httpAddr == "" {
+			httpAddr = net.JoinHostPort(lc.Bind, strconv.Itoa(lc.HttpPort))
+		}
+		doc["share"] = map[string]any{
+			"enabled":     lc.ShareEnabled,
+			"active":      lc.ShareEnabled && running,
+			"bind":        lc.Bind,
+			"socksAddr":   socksAddr,
+			"socksPort":   lc.SocksPort,
+			"httpAddr":    httpAddr,
+			"httpPort":    lc.HttpPort,
+			"httpRunning": httpRunning,
+			"authMode":    lc.AuthMode,
+			"hasAuth":     lc.AuthEnabled,
+		}
+		return doc, nil
 
 	case "resetStats":
 		if s.engine != nil {
@@ -231,6 +400,24 @@ func (s *server) handle(req request) (any, error) {
 		}
 		return json.RawMessage(s.engine.Ping(string(p.Request))), nil
 
+	case "recoverClone":
+		var p struct {
+			CloneID string `json:"cloneId"`
+		}
+		if err := json.Unmarshal([]byte(rawParams), &p); err != nil {
+			return nil, err
+		}
+		if s.engine == nil {
+			return nil, errors.New("engine not created")
+		}
+		if strings.TrimSpace(p.CloneID) == "" {
+			return nil, errors.New("cloneId is required")
+		}
+		if !s.engine.RecoverClone(p.CloneID) {
+			return nil, fmt.Errorf("clone %q not found", p.CloneID)
+		}
+		return map[string]any{"ok": true, "cloneId": p.CloneID}, nil
+
 	case "notifyNetworkChange":
 		if s.engine != nil {
 			s.engine.NotifyNetworkChange()
@@ -250,7 +437,16 @@ func (s *server) handle(req request) (any, error) {
 		return map[string]any{"ifIndex": p.IfIndex}, nil
 
 	case "httpProxy":
-		return map[string]any{"port": s.httpPort(), "running": s.httpBridge != nil}, nil
+		lc := s.lc
+		if s.engineRaw != "" {
+			lc = parseListenerConfig(s.engineRaw)
+		}
+		return map[string]any{
+			"port":    lc.HttpPort,
+			"running": s.httpBridge != nil,
+			"bind":    lc.Bind,
+			"auth":    lc.AuthEnabled,
+		}, nil
 
 	case "tunStart":
 		var p tunRequest
@@ -259,9 +455,13 @@ func (s *server) handle(req request) (any, error) {
 		}
 		s.opMu.Lock()
 		defer s.opMu.Unlock()
-		s.socksPort, s.udpgwPort = configPorts(s.engineRaw)
+		s.lc = parseListenerConfig(s.engineRaw)
 		if p.SocksPort == 0 {
-			p.SocksPort = s.socksPort
+			p.SocksPort = s.lc.SocksPort
+		}
+		if s.lc.AuthEnabled {
+			p.SocksUser = s.lc.AuthUser
+			p.SocksPass = s.lc.AuthPass
 		}
 		if err := s.tun.start(p); err != nil {
 			return nil, err
@@ -307,10 +507,13 @@ func (s *server) stopHTTPBridgeLocked() {
 }
 
 func (s *server) httpPort() int {
-	if s.socksPort <= 0 || s.socksPort >= 65535 {
+	if s.lc.HttpPort >= 1 && s.lc.HttpPort <= 65535 {
+		return s.lc.HttpPort
+	}
+	if s.lc.SocksPort <= 0 || s.lc.SocksPort >= 65535 {
 		return 10809
 	}
-	return s.socksPort + 1
+	return s.lc.SocksPort + 1
 }
 
 func main() {

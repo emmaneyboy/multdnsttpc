@@ -111,7 +111,7 @@ public sealed class ResolverEntry
 public sealed class AppSettings
 {
     public string ThemeMode { get; set; } = "system";
-    public string Strategy { get; set; } = "round_robin";
+    public string Strategy { get; set; } = "adaptive";
     public int Mtu { get; set; } = 1500;
     public int SocksPort { get; set; } = 10808;
     public bool UdpgwEnabled { get; set; } = true;
@@ -137,6 +137,10 @@ public sealed class AppSettings
     public bool KcpNoDelay { get; set; } = false;
     public int DnsPollIntervalMs { get; set; } = 500;
     public int DnsMaxPollIntervalMs { get; set; } = 10000;
+    /// <summary>Race a short resolver probe before opening each new tunnel session.</summary>
+    public bool ProbeOnConnect { get; set; } = true;
+    /// <summary>Named transport preset currently applied (balanced / low_latency / max_throughput / custom).</summary>
+    public string TransportPreset { get; set; } = "balanced";
 
     // ------------------------------------------------------------------
     // Windows-only settings (unknown JSON fields from other clients are ignored)
@@ -146,6 +150,17 @@ public sealed class AppSettings
     public bool CloseToTray { get; set; } = true;
     /// <summary>Keep the Windows system proxy pointed at the local HTTP bridge while connected in proxy mode.</summary>
     public bool ManageSystemProxy { get; set; } = true;
+
+    // ------------------------------------------------------------------
+    // Hotshare (LAN sharing of the local SOCKS5 + HTTP proxy listeners)
+    // ------------------------------------------------------------------
+    public bool HotshareEnabled { get; set; } = false;
+    /// <summary>none | userpass. Auth is only enforced while Hotshare is enabled.</summary>
+    public string HotshareAuthMode { get; set; } = "none";
+    public string HotshareUsername { get; set; } = "";
+    public string HotsharePassword { get; set; } = "";
+    /// <summary>Create/remove the Windows Firewall inbound rule for the shared ports.</summary>
+    public bool HotshareFirewallRule { get; set; } = true;
 
     public AppSettings Clone() => (AppSettings)MemberwiseClone();
 }
@@ -217,7 +232,7 @@ public static class Options
         new WireOption("least_conn", "Lowest load", "Prefer the healthy tunnel with the fewest active connections"),
         new WireOption("latency", "Latency weighted", "Prefer the tunnel with the lowest measured keep-alive round-trip time"),
         new WireOption("failover", "Failover / priority", "Use the highest-priority healthy tunnel and fail over on demand"),
-        new WireOption("adaptive", "Adaptive", "Blend latency, active load, recent failures and tunnel weight; the best overall tunnel is selected for each connection"),
+        new WireOption("adaptive", "Adaptive", "Recommended default. Blends latency, active load, recent failures, priority/weight, short-term throughput and resolver health for each connection"),
     };
 
     public static readonly IReadOnlyList<WireOption> SshCiphers = new[]
@@ -244,8 +259,54 @@ public static class Options
         new WireOption("tun", "TUN / VPN", "Routes all system IPv4 traffic through a Wintun adapter with tun2socks. DNS and UDP are carried by the UDP gateway; multdnstt runs as administrator by default."),
     };
 
-    public static WireOption Strategy(string wire) => Strategies.FirstOrDefault(s => s.Wire == wire) ?? Strategies[0];
+    public static WireOption Strategy(string wire) =>
+        Strategies.FirstOrDefault(s => s.Wire == wire) ?? Strategies.First(s => s.Wire == "adaptive");
     public static WireOption ThemeMode(string wire) => ThemeModes.FirstOrDefault(s => s.Wire == wire) ?? ThemeModes[0];
-    public static WireOption TrafficMode(string wire) => TrafficModes.FirstOrDefault(s => s.Wire == wire) ?? TrafficModes[0];
+    public static WireOption TrafficMode(string wire) => TrafficModes.FirstOrDefault(t => t.Wire == wire) ?? TrafficModes[0];
     public static string NormalizeCipher(string wire) => SshCiphers.Any(c => c.Wire == wire) ? wire : "auto";
+
+    public static readonly IReadOnlyList<TransportPresetOption> TransportPresets = new[]
+    {
+        new TransportPresetOption(
+            "balanced", "Balanced", "Recommended default. Balanced buffers, polling and timeouts for everyday browsing and stability.",
+            SendBufferKb: 1024, RecvBufferKb: 4096, Cipher: "auto", TcpNoDelay: true, KcpNoDelay: false,
+            ConnectTimeoutSec: 20, DnsPollIntervalMs: 500, DnsMaxPollIntervalMs: 10000, ProbeOnConnect: true),
+        new TransportPresetOption(
+            "low_latency", "Low latency", "Smaller windows, low-latency KCP retransmit, faster DNS polling and ChaCha20-Poly1305 for interactive use on lossy links.",
+            SendBufferKb: 512, RecvBufferKb: 2048, Cipher: "chacha20-poly1305", TcpNoDelay: true, KcpNoDelay: true,
+            ConnectTimeoutSec: 15, DnsPollIntervalMs: 150, DnsMaxPollIntervalMs: 3000, ProbeOnConnect: true),
+        new TransportPresetOption(
+            "max_throughput", "Max throughput", "Larger smux/KCP windows, AES-GCM preference and a longer connect budget for bulk transfers.",
+            SendBufferKb: 2048, RecvBufferKb: 8192, Cipher: "aes128-gcm", TcpNoDelay: true, KcpNoDelay: false,
+            ConnectTimeoutSec: 30, DnsPollIntervalMs: 400, DnsMaxPollIntervalMs: 10000, ProbeOnConnect: true),
+    };
+
+    public static TransportPresetOption TransportPreset(string wire) =>
+        TransportPresets.FirstOrDefault(p => p.Wire == wire) ?? TransportPresets[0];
+
+    public static string MatchTransportPresetWire(AppSettings s)
+    {
+        foreach (var p in TransportPresets)
+        {
+            if (Math.Clamp(s.SendBufferKb, 32, 8192) == p.SendBufferKb &&
+                Math.Clamp(s.RecvBufferKb, 32, 8192) == p.RecvBufferKb &&
+                NormalizeCipher(s.Cipher) == p.Cipher &&
+                s.TcpNoDelay == p.TcpNoDelay &&
+                s.KcpNoDelay == p.KcpNoDelay &&
+                Math.Clamp(s.ConnectTimeoutSec, 5, 300) == p.ConnectTimeoutSec &&
+                Math.Clamp(s.DnsPollIntervalMs, 100, 5000) == p.DnsPollIntervalMs &&
+                Math.Clamp(s.DnsMaxPollIntervalMs, 1000, 60000) == p.DnsMaxPollIntervalMs &&
+                s.ProbeOnConnect == p.ProbeOnConnect)
+                return p.Wire;
+        }
+        return "custom";
+    }
+
+    public static string TransportPresetLabel(string wire) =>
+        wire == "custom" ? "Custom" : TransportPreset(wire).Label;
 }
+
+public sealed record TransportPresetOption(
+    string Wire, string Label, string Description,
+    int SendBufferKb, int RecvBufferKb, string Cipher, bool TcpNoDelay, bool KcpNoDelay,
+    int ConnectTimeoutSec, int DnsPollIntervalMs, int DnsMaxPollIntervalMs, bool ProbeOnConnect);

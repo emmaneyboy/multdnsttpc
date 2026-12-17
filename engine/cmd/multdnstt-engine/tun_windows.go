@@ -3,9 +3,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -24,26 +27,43 @@ func (m *tunManager) startPlatform(req tunRequest) error {
 	fmt.Fprintf(os.Stderr, "tun: starting adapter %q mtu=%d socks=127.0.0.1:%d dns=%s,%s ipv6=%v\n",
 		req.Name, req.MTU, req.SocksPort, req.DNS1, req.DNS2, req.IPv6)
 
+	if err := ensureWintunDLL(); err != nil {
+		return err
+	}
+
+	proxyURL := &url.URL{
+		Scheme: "socks5",
+		Host:   fmt.Sprintf("127.0.0.1:%d", req.SocksPort),
+	}
+	if req.SocksUser != "" {
+		// tun2socks supports SOCKS5 username/password auth through the proxy
+		// URL, which keeps TUN mode working when Hotshare auth is enabled.
+		proxyURL.User = url.UserPassword(req.SocksUser, req.SocksPass)
+	}
+	proxyText := proxyURL.String()
 	key := &tun2socks.Key{
 		Device:     "tun://" + req.Name,
-		Proxy:      fmt.Sprintf("socks5://127.0.0.1:%d", req.SocksPort),
+		Proxy:      proxyText,
 		MTU:        req.MTU,
 		LogLevel:   req.LogLevel,
 		UDPTimeout: time.Duration(req.UDPTimeoutSec) * time.Second,
 	}
 	tun2socks.Insert(key)
 	if err := tun2socks.Start(); err != nil {
-		return fmt.Errorf("tun2socks start: %w", err)
+		return fmt.Errorf("tun2socks start (Wintun adapter %q): %w", req.Name, tunHint(err))
 	}
 
 	rollback := func(err error) error {
 		_ = tun2socks.Stop()
+		_ = exec.Command("ipconfig", "/flushdns").Run()
 		return err
 	}
 
 	mask := prefixToMask(30)
+	if err := runNetshRetry([]string{"interface", "ipv4", "set", "address", "name=" + req.Name, "static", req.Address, mask}, 4); err != nil {
+		return rollback(err)
+	}
 	ipv4 := [][]string{
-		{"interface", "ipv4", "set", "address", "name=" + req.Name, "static", req.Address, mask},
 		{"interface", "ipv4", "set", "dnsservers", "name=" + req.Name, "static", req.DNS1, "primary"},
 		{"interface", "ipv4", "add", "dnsservers", "name=" + req.Name, req.DNS2, "index=2"},
 		{"interface", "ipv4", "add", "route", "prefix=0.0.0.0/1", "interface=" + req.Name, "metric=1", "store=active"},
@@ -69,15 +89,59 @@ func (m *tunManager) startPlatform(req tunRequest) error {
 	}
 
 	_ = exec.Command("ipconfig", "/flushdns").Run()
-	fmt.Fprintf(os.Stderr, "tun: adapter %q up\n", req.Name)
+	fmt.Fprintf(os.Stderr, "tun: adapter %q up (routes 0.0.0.0/1 + 128.0.0.0/1, dns %s,%s)\n", req.Name, req.DNS1, req.DNS2)
 	return nil
 }
 
 func (m *tunManager) stopPlatform() error {
 	fmt.Fprintln(os.Stderr, "tun: stopping adapter")
-	_ = tun2socks.Stop()
+	if err := tun2socks.Stop(); err != nil {
+		fmt.Fprintf(os.Stderr, "tun: stop warning: %v\n", err)
+	}
 	_ = exec.Command("ipconfig", "/flushdns").Run()
 	return nil
+}
+
+func ensureWintunDLL() error {
+	if exe, err := os.Executable(); err == nil {
+		if st, serr := os.Stat(filepath.Join(filepath.Dir(exe), "wintun.dll")); serr == nil && !st.IsDir() {
+			return nil
+		}
+	}
+	if st, err := os.Stat("wintun.dll"); err == nil && !st.IsDir() {
+		return nil
+	}
+	if _, err := exec.LookPath("wintun.dll"); err == nil {
+		return nil
+	}
+	return errors.New("wintun.dll was not found next to the engine sidecar; reinstall or rebuild multdnstt so the embedded wintun.dll is extracted")
+}
+
+func tunHint(err error) error {
+	if err == nil {
+		return nil
+	}
+	text := strings.ToLower(err.Error())
+	if strings.Contains(text, "access is denied") || strings.Contains(text, "permission") || strings.Contains(text, "privilege") {
+		return fmt.Errorf("%w (run multdnstt as administrator so Wintun can create the adapter)", err)
+	}
+	return err
+}
+
+func runNetshRetry(args []string, attempts int) error {
+	if attempts < 1 {
+		attempts = 1
+	}
+	var err error
+	for i := 0; i < attempts; i++ {
+		if err = runNetsh(args); err == nil {
+			return nil
+		}
+		if i+1 < attempts {
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	return err
 }
 
 func runNetsh(args []string) error {
@@ -88,7 +152,12 @@ func runNetsh(args []string) error {
 		if text == "" {
 			text = err.Error()
 		}
-		return fmt.Errorf("netsh %s: %s", strings.Join(args, " "), text)
+		wrapped := fmt.Errorf("netsh %s: %s", strings.Join(args, " "), text)
+		lower := strings.ToLower(text)
+		if strings.Contains(lower, "access is denied") || strings.Contains(lower, "requires elevation") {
+			return fmt.Errorf("%w (run multdnstt as administrator)", wrapped)
+		}
+		return wrapped
 	}
 	return nil
 }

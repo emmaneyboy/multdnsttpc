@@ -481,3 +481,78 @@ compatibility with existing state files and the Go engine API.
    network, system-proxy UI flow, tray interactions. (The "elevated relaunch"
    and "installer" items in §5 are obsolete: the app is always elevated and
    the installer was dropped by request.)
+
+---
+
+## 9. Phase 1 (core performance/stability) + Phase 2 (Hotshare + QR) — code complete, validation pending
+
+> Per the user's request, no build/test commands were executed on the PC for
+> this change; the items below are implemented in source and covered by
+> updated/new unit/integration tests that should be run in the normal
+> `build.ps1` / `go test` / `SmokeTests` flow.
+
+### 9.1 Phase 1 — resolver scoring, adaptive balancing, UDP, diagnostics, presets
+- **New `engine/core/resolvers.go`**: continuous per-resolver health registry
+  (EWMA RTT, rolling success rate, timeouts, consecutive/soft failures, in-use
+  load) with load-spreading `pick`, optional probe-on-connect race, background
+  resolver prober (20 s normal / 8 s when degraded) and nudging of clones using
+  a degraded active resolver. Resolver claims track clone usage and survive
+  reconnects; snapshots expose `resolvers[]`.
+- **`config.go` / `engine.go` / `clone.go`**: adaptive is now the default
+  strategy; `probeOnConnect` config knob (default true); adaptive score blends
+  latency, load, failures/soft failures, priority, weight, short-term
+  throughput and resolver score; degraded/quarantined states are penalized;
+  quarantine shortened to 30 s with one-tap `RecoverClone` RPC; keep-alive/soft
+  signals remain noise-resistant. Resolver probe failures update scores and
+  rotate only the affected clones.
+- **UDP**: pin health checks every 3 s, keepalives every 6 s, tried-clone
+  exclusion inside a send/proxy attempt, faster re-pin on degrade, snapshot
+  `udpgw.health` (`healthy` / `degraded` / `unavailable` / `disabled`) and
+  pinned clone state; UDP bridge remains loopback-only.
+- **Diagnostics/recovery**: live resolver health rows, tunnel why/score/failure
+  streak/soft failures, Recover tunnel buttons on Tunnels and Diagnostics,
+  Re-probe resolvers button, `recoverClone` sidecar method; resolver metrics in
+  Resolvers rows and Diagnostics.
+- **Transport presets**: `Options.TransportPresets` (Balanced default, Low
+  latency, Max throughput) map to existing buffer/cipher/TCP_NODELAY/KCP/
+  connect-timeout/DNS-polling/probe-on-connect knobs; applied through the
+  existing settings save + reconcile + transport fingerprint recycle path.
+  Advanced knobs remain in Settings.
+- **Windows polish**: TUN error hints/retry/rollback and wintun.dll presence
+  check, clearer ConnectionManager TUN failure messages, corrupt
+  `proxy_backup.json` cleanup, and listener-only fingerprint/rebind so
+  share/listener changes do not recycle healthy clones.
+
+### 9.2 Phase 2 — Hotshare + QR
+- **Go core/sidecar**: config `share` block (`enabled`, `bind`, `socksPort`,
+  `httpPort`, `auth{mode,username,password}`); loopback-only when off;
+  `0.0.0.0`/configured bind when on; RFC 1929 SOCKS5 auth and HTTP Basic auth
+  when shared (loopback HTTP without credentials stays usable by WinINET;
+  tun2socks receives the same credentials via proxy URL); listener fingerprint
+  triggers SOCKS/HTTP rebind only when needed; snapshot `share` reports active
+  state/listen addrs/ports/auth mode; clear bind logs; secrets are not logged.
+  `recoverClone` added; UDP gateway stays loopback-only.
+- **WPF app**: persisted Hotshare settings in `AppSettings`; LAN IPv4 detection
+  excluding Wintun/`multdnstt-*` adapters and preferring the active physical/
+  Wi-Fi default-route interface; URI-escaped SOCKS/HTTP URLs; QRCoder 1.6.0
+  PNG QR (ECC M) generated off the UI thread; large 220 px black-on-white QR on
+  Overview with SOCKS/HTTP QR selector and copy buttons; Hotshare toggle on
+  Overview and auth/apply controls in Settings; network-change debounce
+  refreshes IP/URL/QR and pushes engine config via reconcile; optional
+  `multdnstt Hotshare` firewall rule added while active and removed on
+  disable/disconnect/exit; QR/details hidden when Hotshare is off, engine is
+  down or no usable LAN IP exists.
+- **Tests added/updated**: Go config/share/fingerprint/resolver-score/adaptive
+  tests, HTTP bridge Basic auth test; SmokeTests include share config/URL
+  escaping/preset matching assertions. Existing tests updated for the adaptive
+  default and new defaults.
+
+### 9.3 Validation to run
+```powershell
+cd engine; go test ./...
+powershell -ExecutionPolicy Bypass -File engine\smoke-test.ps1
+dotnet run --project tools\SmokeTests\SmokeTests.csproj -c Debug
+# manual: Hotshare off/on LAN client SOCKS+HTTP, QR scan, auth bad/good,
+# disable/stop loopback + firewall removal, network IP change refresh,
+# TUN + system-proxy modes with share off/on, lossy/throttled resolver test.
+```

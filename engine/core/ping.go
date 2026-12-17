@@ -30,25 +30,38 @@ type PingTarget struct {
 
 // PingClone is the per-clone diagnostic row.
 type PingClone struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	State    string `json:"state"`
-	OK       bool   `json:"ok"`
-	RTTMs    int64  `json:"rttMs"`
-	Error    string `json:"error"`
-	Target   string `json:"target"`
-	UptimeMs int64  `json:"uptimeMs"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	State         string `json:"state"`
+	OK            bool   `json:"ok"`
+	RTTMs         int64  `json:"rttMs"`
+	Error         string `json:"error"`
+	Target        string `json:"target"`
+	UptimeMs      int64  `json:"uptimeMs"`
+	Resolver      string `json:"resolver"`
+	Failures      int    `json:"failures"`
+	SoftFailures  int    `json:"softFailures"`
+	Score         int64  `json:"score"`
+	ResolverScore int64  `json:"resolverScore"`
+	LastError     string `json:"lastError"`
 }
 
 // PingResolver is the per-resolver diagnostic row.
 type PingResolver struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Address string `json:"address"`
-	Type    string `json:"type"`
-	OK      bool   `json:"ok"`
-	RTTMs   int64  `json:"rttMs"`
-	Error   string `json:"error"`
+	ID                  string  `json:"id"`
+	Name                string  `json:"name"`
+	Address             string  `json:"address"`
+	Type                string  `json:"type"`
+	OK                  bool    `json:"ok"`
+	RTTMs               int64   `json:"rttMs"`
+	Error               string  `json:"error"`
+	Score               int64   `json:"score"`
+	SuccessRate         float64 `json:"successRate"`
+	Timeouts            int64   `json:"timeouts"`
+	ConsecutiveFailures int     `json:"consecutiveFailures"`
+	InUse               int     `json:"inUse"`
+	Healthy             bool    `json:"healthy"`
+	LastError           string  `json:"lastError"`
 }
 
 // PingReport is the JSON payload returned by Engine.Ping.
@@ -145,6 +158,23 @@ func (e *Engine) Ping(requestJSON string) string {
 			}(i, r)
 		}
 		rwg.Wait()
+		live := e.resolvers.snapshot(cfg)
+		liveByKey := make(map[string]ResolverSnapshot, len(live))
+		for _, row := range live {
+			liveByKey[row.Key] = row
+		}
+		for i := range resolverResults {
+			key := resolverKey(ResolverConfig{Type: resolverResults[i].Type, Address: resolverResults[i].Address})
+			if row, ok := liveByKey[key]; ok {
+				resolverResults[i].Score = row.Score
+				resolverResults[i].SuccessRate = row.SuccessRate
+				resolverResults[i].Timeouts = row.Timeouts
+				resolverResults[i].ConsecutiveFailures = row.ConsecutiveFailures
+				resolverResults[i].InUse = row.InUse
+				resolverResults[i].Healthy = row.Healthy
+				resolverResults[i].LastError = row.LastError
+			}
+		}
 		report.Resolvers = resolverResults
 	}
 
@@ -187,7 +217,16 @@ func pingClone(c *clone, target string, timeout time.Duration) PingClone {
 	if !c.startedAt.IsZero() {
 		out.UptimeMs = time.Since(c.startedAt).Milliseconds()
 	}
+	out.Resolver = c.resolver
+	out.Failures = c.failures
+	out.SoftFailures = c.softFailures
+	out.LastError = c.lastErr
+	resolverKey := c.resolverKey
 	c.mu.RUnlock()
+	out.Score = c.adaptiveScore()
+	if resolverKey != "" && c.engine != nil && c.engine.resolvers != nil {
+		out.ResolverScore = c.engine.resolvers.scoreByKey(resolverKey)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -226,10 +265,17 @@ func pingResolver(e *Engine, r ResolverConfig, timeout time.Duration) PingResolv
 	start := time.Now()
 	if err := resolverProbe(ctx, e, r, timeout); err != nil {
 		out.Error = err.Error()
+		if e.resolvers != nil {
+			e.resolvers.recordFailure(r, err, isTimeoutError(err))
+		}
 		return out
 	}
+	elapsed := time.Since(start)
 	out.OK = true
-	out.RTTMs = time.Since(start).Milliseconds()
+	out.RTTMs = elapsed.Milliseconds()
+	if e.resolvers != nil {
+		e.resolvers.recordSuccess(r, elapsed)
+	}
 	return out
 }
 

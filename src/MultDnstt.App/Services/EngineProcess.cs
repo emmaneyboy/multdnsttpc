@@ -257,6 +257,9 @@ public sealed class EngineProcess : IDisposable
 
     public Task NotifyNetworkChangeAsync() => InvokeAsync("notifyNetworkChange", null, 8000);
 
+    public Task RecoverCloneAsync(string cloneId) =>
+        InvokeAsync("recoverClone", new { cloneId }, 8000);
+
     public Task SetBindInterfaceAsync(int ifIndex) =>
         InvokeAsync("setBindInterface", new { ifIndex }, 8000);
 

@@ -22,6 +22,8 @@ type tunRequest struct {
 	UDPTimeoutSec int    `json:"udpTimeoutSec"`
 	Address       string `json:"address"`
 	Address6      string `json:"address6"`
+	SocksUser     string `json:"-"`
+	SocksPass     string `json:"-"`
 }
 
 func defaultAdapterName() string {

@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -13,10 +15,11 @@ import (
 )
 
 const (
-	socks5Version   = 0x05
-	socksAuthNone   = 0x00
-	socksCmdConnect = 0x01
-	socksCmdUDPAsso = 0x03
+	socks5Version    = 0x05
+	socksAuthNone    = 0x00
+	socksAuthUserPass = 0x02
+	socksCmdConnect  = 0x01
+	socksCmdUDPAsso  = 0x03
 	socksAtypIPv4   = 0x01
 	socksAtypDomain = 0x03
 	socksAtypIPv6   = 0x04
@@ -38,14 +41,18 @@ const (
 	pipeHalfCloseGrace = 2 * time.Second
 )
 
-// socksServer is the local balancer that hev-socks5-tunnel connects to.
-// It exposes both CONNECT (TCP) and UDP ASSOCIATE (UDP over the pinned
-// udpgw clone), bound to 127.0.0.1 only.
+// socksServer is the local balancer that SOCKS clients and tun2socks connect
+// to. It exposes both CONNECT (TCP) and UDP ASSOCIATE (UDP over the pinned
+// udpgw clone). It binds loopback unless LAN sharing (Hotshare) is enabled.
 type socksServer struct {
 	eng     *Engine
 	ln      net.Listener
 	udpConn *net.UDPConn
 	sem     chan struct{}
+
+	authEnabled bool
+	authUser    string
+	authPass    string
 
 	ctx       context.Context
 	wg        sync.WaitGroup
@@ -54,11 +61,9 @@ type socksServer struct {
 
 func newSocksServer(e *Engine) (*socksServer, error) {
 	cfg := e.config()
-	host := cfg.SocksHost
-	if host == "" {
-		host = "127.0.0.1"
-	}
-	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(cfg.SocksPort)))
+	host := cfg.effectiveSocksHost()
+	port := cfg.effectiveSocksPort()
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +86,23 @@ func newSocksServer(e *Engine) (*socksServer, error) {
 	if max <= 0 {
 		max = 256
 	}
-	return &socksServer{eng: e, ln: ln, udpConn: udpConn, sem: make(chan struct{}, max)}, nil
+	authEnabled, authUser, authPass := cfg.effectiveShareAuth()
+	return &socksServer{
+		eng:         e,
+		ln:          ln,
+		udpConn:     udpConn,
+		sem:         make(chan struct{}, max),
+		authEnabled: authEnabled,
+		authUser:    authUser,
+		authPass:    authPass,
+	}, nil
+}
+
+func (s *socksServer) addr() string {
+	if s == nil || s.ln == nil {
+		return ""
+	}
+	return s.ln.Addr().String()
 }
 
 func (s *socksServer) start(ctx context.Context) {
@@ -89,7 +110,11 @@ func (s *socksServer) start(ctx context.Context) {
 	s.wg.Add(2)
 	go s.acceptLoop()
 	go s.udpLoop()
-	s.eng.logs.infof("socks", "socks5 balancer listening on %s (udp relay %s)", s.ln.Addr(), s.udpConn.LocalAddr())
+	authLabel := "none"
+	if s.authEnabled {
+		authLabel = ShareAuthUserPass
+	}
+	s.eng.logs.infof("socks", "socks5 balancer listening on %s (udp relay %s, auth=%s)", s.ln.Addr(), s.udpConn.LocalAddr(), authLabel)
 }
 
 func (s *socksServer) close() {
@@ -175,19 +200,44 @@ func (s *socksServer) handshake(conn net.Conn) error {
 	if _, err := io.ReadFull(conn, methods); err != nil {
 		return err
 	}
-	noAuth := false
+	offeredNoAuth := false
+	offeredUserPass := false
 	for _, m := range methods {
-		if m == socksAuthNone {
-			noAuth = true
-			break
+		switch m {
+		case socksAuthNone:
+			offeredNoAuth = true
+		case socksAuthUserPass:
+			offeredUserPass = true
 		}
 	}
-	if !noAuth {
-		_, _ = conn.Write([]byte{socks5Version, 0xff})
-		return errors.New("client did not offer no-auth")
-	}
-	if _, err := conn.Write([]byte{socks5Version, socksAuthNone}); err != nil {
-		return err
+	if s.authEnabled {
+		if offeredUserPass {
+			if _, err := conn.Write([]byte{socks5Version, socksAuthUserPass}); err != nil {
+				return err
+			}
+			if err := s.authenticate(conn); err != nil {
+				return err
+			}
+		} else if offeredNoAuth && isLoopbackPeer(conn) {
+			// Loopback callers such as tun2socks or local apps that do not
+			// offer user/pass stay usable when Hotshare auth is enabled.
+			// Explicit credentials (offered above) are still validated, and
+			// non-loopback clients must always authenticate.
+			if _, err := conn.Write([]byte{socks5Version, socksAuthNone}); err != nil {
+				return err
+			}
+		} else {
+			_, _ = conn.Write([]byte{socks5Version, 0xff})
+			return errors.New("client did not offer username/password auth")
+		}
+	} else {
+		if !offeredNoAuth {
+			_, _ = conn.Write([]byte{socks5Version, 0xff})
+			return errors.New("client did not offer no-auth")
+		}
+		if _, err := conn.Write([]byte{socks5Version, socksAuthNone}); err != nil {
+			return err
+		}
 	}
 
 	req, err := readSocksRequest(conn)
@@ -209,6 +259,64 @@ type socksRequest struct {
 	cmd  byte
 	host string
 	port int
+}
+
+// authenticate implements RFC 1929 username/password subnegotiation. The
+// credentials are compared with constant-time hashes and never logged.
+func (s *socksServer) authenticate(conn net.Conn) error {
+	head := make([]byte, 2)
+	if _, err := io.ReadFull(conn, head); err != nil {
+		return err
+	}
+	if head[0] != 0x01 {
+		_, _ = conn.Write([]byte{0x01, 0x01})
+		return errors.New("unsupported socks auth version")
+	}
+	user := make([]byte, int(head[1]))
+	if _, err := io.ReadFull(conn, user); err != nil {
+		return err
+	}
+	plen := make([]byte, 1)
+	if _, err := io.ReadFull(conn, plen); err != nil {
+		return err
+	}
+	pass := make([]byte, int(plen[0]))
+	if _, err := io.ReadFull(conn, pass); err != nil {
+		return err
+	}
+	if constantTimeEqual(string(user), s.authUser) && constantTimeEqual(string(pass), s.authPass) {
+		if _, err := conn.Write([]byte{0x01, 0x00}); err != nil {
+			return err
+		}
+		return nil
+	}
+	_, _ = conn.Write([]byte{0x01, 0x01})
+	return errors.New("invalid socks credentials")
+}
+
+func constantTimeEqual(a, b string) bool {
+	ah := sha256.Sum256([]byte(a))
+	bh := sha256.Sum256([]byte(b))
+	return subtle.ConstantTimeCompare(ah[:], bh[:]) == 1
+}
+
+func isLoopbackPeer(conn net.Conn) bool {
+	if conn == nil {
+		return false
+	}
+	ra := conn.RemoteAddr()
+	if ra == nil {
+		return false
+	}
+	if tcp, ok := ra.(*net.TCPAddr); ok && tcp.IP != nil {
+		return tcp.IP.IsLoopback()
+	}
+	host, _, err := net.SplitHostPort(ra.String())
+	if err != nil {
+		host = ra.String()
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func readSocksRequest(r io.Reader) (socksRequest, error) {
@@ -309,7 +417,13 @@ func (s *socksServer) handleUDPAssociate(conn net.Conn) error {
 	}
 	ip := local.IP
 	if ip == nil || ip.IsUnspecified() {
-		ip = net.IPv4(127, 0, 0, 1)
+		// A LAN share binds the UDP relay to 0.0.0.0; tell the client to send
+		// datagrams to the local address of the TCP control connection.
+		if tcpAddr, ok := conn.LocalAddr().(*net.TCPAddr); ok && tcpAddr.IP != nil && !tcpAddr.IP.IsUnspecified() {
+			ip = tcpAddr.IP
+		} else {
+			ip = net.IPv4(127, 0, 0, 1)
+		}
 	}
 	// Drop the negotiation deadline before replying: the association lives as
 	// long as the TCP control connection.

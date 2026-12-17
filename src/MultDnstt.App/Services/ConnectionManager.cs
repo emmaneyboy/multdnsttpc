@@ -101,11 +101,11 @@ public sealed class ConnectionManager
             notify?.Invoke("Enable at least one tunnel before connecting");
             return null;
         }
-        var socksPort = Math.Clamp(s.SocksPort, 1024, 65535);
+        var socksPort = Math.Clamp(s.SocksPort, 1024, 65534);
         var mode = s.TrafficMode == "tun" ? "tun" : "proxy";
-        if (mode == "proxy" && socksPort >= 65535)
+        if (s.SocksPort > 65534)
         {
-            notify?.Invoke("SOCKS port must be below 65535 (the HTTP bridge uses the next port)");
+            notify?.Invoke("SOCKS port must be 1024–65534 (the HTTP bridge uses the next port)");
             return null;
         }
         return new LaunchParams
@@ -199,7 +199,11 @@ public sealed class ConnectionManager
                         address = "10.1.10.1",
                         address6 = "fd00:2:fd00:1::1",
                     }).ConfigureAwait(false);
-                    if (!tunStatus.Running) throw new InvalidOperationException(string.IsNullOrEmpty(tunStatus.Error) ? "TUN adapter failed to start" : tunStatus.Error);
+                    if (!tunStatus.Running)
+                    {
+                        var tunMsg = string.IsNullOrEmpty(tunStatus.Error) ? "TUN adapter failed to start" : tunStatus.Error;
+                        throw new InvalidOperationException(DescribeTunError(tunMsg));
+                    }
                     _tunActive = true;
                     ActiveTunAdapter = string.IsNullOrEmpty(tunStatus.Name) ? adapterName : tunStatus.Name;
                     _logs.Local("info", "tun", $"Wintun adapter '{ActiveTunAdapter}' attached; routes 0.0.0.0/1 + 128.0.0.0/1 via TUN");
@@ -231,7 +235,7 @@ public sealed class ConnectionManager
             catch (Exception ex)
             {
                 await CleanupAfterFailureAsync().ConfigureAwait(false);
-                Fail(ex.Message);
+                Fail(launch.Mode == "tun" ? DescribeTunError(ex.Message) : ex.Message);
             }
         }
         finally
@@ -375,6 +379,61 @@ public sealed class ConnectionManager
         if (_engine.HasEngine)
         {
             try { await _engine.ResetStatsAsync().ConfigureAwait(false); } catch { /* ignore */ }
+        }
+    }
+
+    private static string DescribeTunError(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return "TUN adapter failed to start. Check that multdnstt is running as administrator and wintun.dll is available.";
+        var lower = message.ToLowerInvariant();
+        if (lower.Contains("access is denied") || lower.Contains("permission") || lower.Contains("requires elevation"))
+        {
+            if (!lower.Contains("administrator"))
+                return message + " — multdnstt must run as administrator so Wintun can create the adapter and add routes.";
+        }
+        if (lower.Contains("wintun.dll"))
+            return message + " — reinstall or rebuild multdnstt so the embedded wintun.dll is extracted.";
+        if (lower.Contains("tun2socks") && lower.Contains("start"))
+            return message + " — check that no other VPN/TUN adapter conflicts and that the Wintun driver can load.";
+        return message;
+    }
+
+    public async Task RecoverCloneAsync(string cloneId)
+    {
+        if (!_engine.HasEngine) return;
+        await _engine.RecoverCloneAsync(cloneId).ConfigureAwait(false);
+        _logs.Local("info", "engine", $"recover requested for tunnel {cloneId}");
+    }
+
+    /// <summary>
+    /// Re-checks the physical default-interface index while a TUN session is
+    /// active (network/failover changes) so outbound engine sockets stay bound
+    /// to the physical interface instead of looping back into the Wintun route.
+    /// </summary>
+    public async Task RefreshBindInterfaceAsync()
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (!_tunActive || _activeMode != "tun" || !_engine.HasEngine) return;
+            try
+            {
+                var newIndex = FindPhysicalDefaultInterfaceIndex();
+                if (newIndex > 0 && newIndex != _bindIfIndex)
+                {
+                    await _engine.SetBindInterfaceAsync(newIndex).ConfigureAwait(false);
+                    _bindIfIndex = newIndex;
+                    _logs.Local("info", "vpn", $"engine outbound sockets rebound to physical interface index {newIndex} after network change");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logs.Local("warn", "vpn", "could not refresh outbound bind interface: " + ex.Message);
+            }
+        }
+        finally
+        {
+            _gate.Release();
         }
     }
 

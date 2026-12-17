@@ -34,6 +34,10 @@
     <Using Remove="System.Drawing" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+  </ItemGroup>
+
   <!-- The Go sidecar and Wintun are embedded in the app assembly and extracted
        to %LOCALAPPDATA%\multdnstt\engine\<version> at runtime, so the published
        executable works as a single file. -->

@@ -58,6 +58,53 @@ gateway pinning and failover, transport tuning (buffers, SSH cipher, KCP
 low-latency mode, connect timeout, DNS polling, uTLS / standard Go TLS),
 telemetry, diagnostics (RTT per tunnel and resolver) and live logs.
 
+### Phase 1 improvements (performance, health, UDP, presets)
+- **Continuous resolver scoring** in the Go core: probe RTT, rolling success
+  rate, timeouts, consecutive/soft failures and in-use load. Fallback resolvers
+  are probed in the background; clones spread across healthy resolvers instead
+  of piling onto one throttled resolver; a degraded resolver rotates a tunnel
+  away faster and recovers its score in the background. Optional probe-on-connect
+  races the top resolver candidates for lower first-path latency.
+- **Adaptive balancing is the recommended default**: blends latency, active
+  load, recent/soft failures, priority/weight, short-term throughput and
+  resolver health. Noise-resistant probes keep transport-alive signals from
+  counting as hard failures.
+- **Faster UDP failover**: the udpgw pin is checked every 3 s, bad/stalled
+  clones are skipped within the same send, UDP health (`healthy` / `degraded` /
+  `unavailable`) is visible on Overview and Diagnostics, and the local udpgw
+  forwarder remains loopback-only.
+- **Diagnostics & recovery**: live resolver health rows, per-tunnel score,
+  failure streak/soft failures/last error, one-tap **Recover tunnel** and
+  **Re-probe resolvers** actions, plus **Rotate resolver** on Tunnels.
+- **Transport presets**: Balanced (default), Low latency, Max throughput map
+  onto the existing buffers/cipher/KCP/timeout/DNS polling knobs and apply
+  through the existing transport fingerprint/reconcile path. Advanced knobs
+  remain editable in Settings.
+- **Windows runtime polish**: clearer TUN/Wintun/tun2socks error messages,
+  retry/rollback around adapter setup, proxy backup corruption handling and
+  listener rebinding only when listener settings actually change.
+
+### Phase 2: Hotshare + QR
+- Optional **Hotshare** toggle on Overview and Settings exposes the local
+  SOCKS5 (`10808`) and HTTP bridge (`10809`) listeners on the LAN while the
+  tunnel is running. Off keeps both on `127.0.0.1` only.
+- Optional username/password auth (SOCKS5 RFC 1929 and HTTP Basic when shared;
+  loopback HTTP stays usable by the Windows system proxy; tun2socks receives
+  the same credentials for TUN mode). The UDP gateway bridge (`7300`) is never
+  exposed on the LAN.
+- Overview shows the reachable LAN IPv4 address, copyable `socks5://` and
+  `http://` URLs (URI-escaped credentials) and a 220 px high-contrast QR code
+  (QRCoder, ECC level M) with a SOCKS/HTTP QR selector.
+- LAN IPv4 detection excludes `multdnstt-*`/Wintun adapters and prefers the
+  active default-route physical/Wi-Fi interface; network changes refresh
+  addresses, URLs and QR without restarting. QR generation runs off the UI
+  thread and updates the image on the UI thread.
+- Optional Windows Firewall inbound rule (`multdnstt Hotshare`) is added only
+  while sharing is active and removed on disable, disconnect and exit.
+- Share settings are part of the listener fingerprint: `updateConfig` rebinds
+  SOCKS/HTTP listeners only when bind/port/auth/share state changes and keeps
+  healthy tunnels untouched. Snapshot reports `share` state/listen addresses.
+
 ### Desktop experience
 - Light / Dark / System theme with a custom Material-inspired design system.
 - Overview dashboard: connection status and controls, traffic rates and totals,
@@ -183,13 +230,14 @@ git push origin v1.1.0
 
 ```
 WPF app (C# / .NET 10, elevated)                     Go sidecar (embedded, extracted at runtime)
-┌──────────────────────────────────────┐  JSON RPC  ┌────────────────────────────────────────┐
-│ Views (themed Material-inspired UI)  │ stdin/out  │ core.Engine (original Android logic)   │
-│ MainViewModel / SettingsViewModel    │◄──────────►│ HTTP→SOCKS5 bridge 127.0.0.1:10809     │
-│ AppRepository → state.json           │            │ tun2socks + Wintun (TUN mode)          │
-│ TelemetryService (800 ms polling)    │            │ SOCKS5 balancer 127.0.0.1:10808        │
-│ ConnectionManager (proxy / TUN)      │            │ UDP gateway bridge 127.0.0.1:7300      │
-│ SystemProxyService, TrayService      │            └────────────────────────────────────────┘
+┌──────────────────────────────────────┐  JSON RPC  ┌────────────────────────────────────────────────┐
+│ Views (themed Material-inspired UI)  │ stdin/out  │ core.Engine (original Android logic + Phase 1) │
+│ MainViewModel / SettingsViewModel    │◄──────────►│ HTTP→SOCKS5 bridge 10809 (loopback or LAN)     │
+│ AppRepository → state.json           │            │ tun2socks + Wintun (TUN mode)                  │
+│ TelemetryService (800 ms polling)    │            │ SOCKS5 balancer 10808 (loopback or LAN)        │
+│ ConnectionManager (proxy / TUN)      │            │ UDP gateway bridge 127.0.0.1:7300 (loopback)   │
+│ HotshareService / QrCodeService      │            └────────────────────────────────────────────────┘
+│ SystemProxyService, TrayService      │
 └──────────────────────────────────────┘
 ```
 
@@ -206,18 +254,23 @@ diagnostics go to stderr). Requests may run concurrently and are matched by
 
 Methods: `version`, `create`, `start`, `stop`, `close`, `isRunning`,
 `updateConfig`, `snapshot`, `resetStats`, `drainLogs`, `ping`,
-`notifyNetworkChange`, `setBindInterface`, `httpProxy`, `tunStart`, `tunStop`,
-`tunStatus`, `shutdown`.
+`recoverClone`, `notifyNetworkChange`, `setBindInterface`, `httpProxy`,
+`tunStart`, `tunStop`, `tunStatus`, `shutdown`.
 
 ### Changes to the Go core compared with the Android copy
 | File | Change |
 |---|---|
-| `core/engine.go` | `SetBindInterface(index)` + interface binding in the socket `Control` hook; `dnsResolver()` helper. |
+| `core/engine.go` | `SetBindInterface(index)` + interface binding in the socket `Control` hook; `dnsResolver()` helper; listener fingerprint/rebind for share settings; `RecoverClone`. |
+| `core/config.go` | Adaptive default strategy, transport `probeOnConnect`, optional `share` block with listener/auth fingerprinting. |
+| `core/resolvers.go` | New continuous resolver health registry, scoring/spreading selection, background prober and probe-on-connect. |
+| `core/clone.go` | Resolver registry integration, adaptive score improvements, quarantine/recover, noise-resistant probe signals. |
+| `core/udpgw.go` | 3 s pin health checks, fast re-pin/tried-clone exclusion, UDP health snapshot fields. |
+| `core/socks.go` | Loopback-by-default/share bind support and optional RFC 1929 SOCKS5 auth. |
 | `core/bind_windows.go` / `bind_other.go` | Windows `IP_UNICAST_IF` / `IPV6_UNICAST_IF`; no-op elsewhere. |
-| `core/clone.go`, `core/ping.go` | Use `dnsResolver()` so name resolution uses the bound/protected sockets while TUN owns the default routes. |
+| `core/clone.go`, `core/ping.go` | Use `dnsResolver()` so name resolution uses the bound/protected sockets while TUN owns the default routes; diagnostics include resolver health/score. |
 | `core/dnsttclient/client.go` + `sockopt_windows.go` / `sockopt_other.go` | Socket tuning split by platform (`golang.org/x/sys/windows` on Windows). |
 | `go.mod` / `go.sum` | Adds `github.com/xjasonlyu/tun2socks/v2` (pseudo-version with error-returning API) and `golang.org/x/sys`. |
-| `cmd/multdnstt-engine/*` | PC-only: RPC wrapper, HTTP bridge, TUN manager using `tun2socks` + Wintun. |
+| `cmd/multdnstt-engine/*` | PC-only: RPC wrapper (`recoverClone`), bind/auth-aware HTTP bridge, Hotshare listener rebind/snapshot, TUN manager using `tun2socks` + Wintun with clearer errors. |
 
 All other `core/` and `upstream/dnstt/` files are unchanged.
 
@@ -274,8 +327,13 @@ Results and remaining manual validation items are tracked in
 ## Security notes
 
 - The application requests administrator rights at launch (`requireAdministrator`).
-- SOCKS5 (`10808`), HTTP proxy (`10809`) and UDP gateway (`7300`) bind
-  127.0.0.1 only.
+- By default SOCKS5 (`10808`), HTTP proxy (`10809`) and UDP gateway (`7300`)
+  bind `127.0.0.1` only. Enabling Hotshare binds SOCKS5/HTTP to the LAN
+  (`0.0.0.0`) while connected; the UDP gateway stays loopback-only. Use the
+  optional username/password auth on untrusted networks and keep Hotshare off
+  on public Wi-Fi.
+- Credentials for Hotshare auth are stored in plain JSON in `state.json` and
+  included URI-escaped in the share URLs/QR; never log or share them casually.
 - Secrets (SSH passwords/keys) are stored in plain JSON in your user profile;
   profile exports include them and should be treated as sensitive.
 - SSH host keys are accepted without pinning because the tunnel is already

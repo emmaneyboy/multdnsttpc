@@ -64,7 +64,7 @@
                         <TextBlock Grid.Row="4" Grid.Column="0" Text="Configuration" Style="{StaticResource Muted}" />
                         <TextBlock Grid.Row="4" Grid.Column="1" Text="%APPDATA%\multdnstt\state.json" Style="{StaticResource Mono}" />
                     </Grid>
-                    <TextBlock Text="All local services listen on 127.0.0.1 only: SOCKS5 127.0.0.1:10808, HTTP proxy 127.0.0.1:10809 and UDP gateway 127.0.0.1:7300." Style="{StaticResource Caption}" Margin="0,10,0,0" />
+                    <TextBlock Text="By default all local services listen on 127.0.0.1 only: SOCKS5 127.0.0.1:10808, HTTP proxy 127.0.0.1:10809 and UDP gateway 127.0.0.1:7300. Enabling Hotshare binds SOCKS5/HTTP to the LAN while the UDP gateway stays loopback-only." Style="{StaticResource Caption}" Margin="0,10,0,0" />
                 </StackPanel>
             </Border>
 

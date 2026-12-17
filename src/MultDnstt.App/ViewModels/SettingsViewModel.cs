@@ -54,6 +54,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     {
         Raise(nameof(TunnelDirty));
         Raise(nameof(DnsDirty));
+        Raise(nameof(HotshareDirty));
         Raise(nameof(DraftDirty));
     }
 
@@ -82,6 +83,38 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     }
 
     public string StrategyDescription => Options.Strategy(_vm.Settings.Strategy).Description;
+
+    public string TransportPreset => Options.MatchTransportPresetWire(_vm.Settings);
+    public string TransportPresetWire
+    {
+        get => Options.MatchTransportPresetWire(_vm.Settings);
+        set
+        {
+            if (string.IsNullOrWhiteSpace(value) || value == "custom" || value == TransportPreset) return;
+            _ = SetTransportPresetAsync(value);
+        }
+    }
+    public string TransportPresetLabel => Options.TransportPresetLabel(Options.MatchTransportPresetWire(_vm.Settings));
+
+    public async Task SetTransportPresetAsync(string wire)
+    {
+        var p = Options.TransportPreset(wire);
+        await _vm.UpdateSettingsAsync(s =>
+        {
+            s.TransportPreset = p.Wire;
+            s.SendBufferKb = p.SendBufferKb;
+            s.RecvBufferKb = p.RecvBufferKb;
+            s.Cipher = p.Cipher;
+            s.TcpNoDelay = p.TcpNoDelay;
+            s.KcpNoDelay = p.KcpNoDelay;
+            s.ConnectTimeoutSec = p.ConnectTimeoutSec;
+            s.DnsPollIntervalMs = p.DnsPollIntervalMs;
+            s.DnsMaxPollIntervalMs = p.DnsMaxPollIntervalMs;
+            s.ProbeOnConnect = p.ProbeOnConnect;
+        });
+        SyncFromState();
+        _vm.ShowMessage($"{p.Label} transport preset applied");
+    }
 
     public string LogLevel
     {
@@ -138,9 +171,13 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private string _dns1 = "8.8.8.8";
     private string _dns2 = "8.8.4.4";
     private bool _autoReconnect = true;
+    private bool _probeOnConnect = true;
     private string _trafficMode = "proxy";
     private bool _closeToTray = true;
     private bool _manageSystemProxy = true;
+    private bool _hotshareAuthEnabled;
+    private string _hotshareUsername = "";
+    private string _hotsharePassword = "";
 
     public string Mtu { get => _mtu; set => Set(ref _mtu, value); }
     public string SocksPort { get => _socksPort; set => Set(ref _socksPort, value); }
@@ -165,9 +202,13 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public string Dns1 { get => _dns1; set => Set(ref _dns1, value); }
     public string Dns2 { get => _dns2; set => Set(ref _dns2, value); }
     public bool AutoReconnect { get => _autoReconnect; set => Set(ref _autoReconnect, value); }
+    public bool ProbeOnConnect { get => _probeOnConnect; set => Set(ref _probeOnConnect, value); }
     public string TrafficMode { get => _trafficMode; set { if (Set(ref _trafficMode, value)) Raise(nameof(TrafficModeDescription)); } }
     public bool CloseToTray { get => _closeToTray; set => Set(ref _closeToTray, value); }
     public bool ManageSystemProxy { get => _manageSystemProxy; set => Set(ref _manageSystemProxy, value); }
+    public bool HotshareAuthEnabled { get => _hotshareAuthEnabled; set => Set(ref _hotshareAuthEnabled, value); }
+    public string HotshareUsername { get => _hotshareUsername; set => Set(ref _hotshareUsername, value); }
+    public string HotsharePassword { get => _hotsharePassword; set => Set(ref _hotsharePassword, value); }
     public string TrafficModeDescription => Options.TrafficMode(_trafficMode).Description;
 
     public async Task SetUtlsAsync(string value) { Utls = value; await Task.CompletedTask; }
@@ -203,9 +244,13 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             _dns1 = s.Dns1;
             _dns2 = s.Dns2;
             _autoReconnect = s.AutoReconnect;
+            _probeOnConnect = s.ProbeOnConnect;
             _trafficMode = s.TrafficMode == "tun" ? "tun" : "proxy";
             _closeToTray = s.CloseToTray;
             _manageSystemProxy = s.ManageSystemProxy;
+            _hotshareAuthEnabled = string.Equals(s.HotshareAuthMode, "userpass", StringComparison.OrdinalIgnoreCase);
+            _hotshareUsername = s.HotshareUsername ?? "";
+            _hotsharePassword = s.HotsharePassword ?? "";
             _appliedJson = Json.Serialize(s);
         }
         finally
@@ -244,9 +289,22 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
                ParseInt(_dnsPollIntervalMs, s.DnsPollIntervalMs) != s.DnsPollIntervalMs ||
                ParseInt(_dnsMaxPollIntervalMs, s.DnsMaxPollIntervalMs) != s.DnsMaxPollIntervalMs ||
                _autoReconnect != s.AutoReconnect ||
+               _probeOnConnect != s.ProbeOnConnect ||
                (_trafficMode == "tun" ? "tun" : "proxy") != s.TrafficMode ||
                _closeToTray != s.CloseToTray ||
                _manageSystemProxy != s.ManageSystemProxy;
+    }
+
+    public bool HotshareDirty
+    {
+        get
+        {
+            var s = _vm.Settings;
+            var auth = string.Equals(s.HotshareAuthMode, "userpass", StringComparison.OrdinalIgnoreCase);
+            return _hotshareAuthEnabled != auth ||
+                   (_hotshareUsername ?? "").Trim() != (s.HotshareUsername ?? "") ||
+                   (_hotsharePassword ?? "") != (s.HotsharePassword ?? "");
+        }
     }
 
     public bool DnsDirty
@@ -259,7 +317,28 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     }
 
     public bool TunnelDirty => TunnelDirtyFields();
-    public bool DraftDirty => TunnelDirty || DnsDirty || _dns1 != _vm.Settings.Dns1 || _dns2 != _vm.Settings.Dns2;
+    public bool DraftDirty => TunnelDirty || DnsDirty || HotshareDirty || _dns1 != _vm.Settings.Dns1 || _dns2 != _vm.Settings.Dns2;
+
+    public async Task ApplyHotshareAsync()
+    {
+        var auth = _hotshareAuthEnabled;
+        var user = (_hotshareUsername ?? "").Trim();
+        var pass = _hotsharePassword ?? "";
+        if (auth && (user.Length == 0 || pass.Length == 0))
+        {
+            _vm.ShowMessage("Enter both a username and password for Hotshare authentication, or turn auth off.");
+            return;
+        }
+        await _vm.UpdateSettingsAsync(s =>
+        {
+            s.HotshareAuthMode = auth ? "userpass" : "none";
+            s.HotshareUsername = user;
+            s.HotsharePassword = pass;
+        });
+        SyncFromState();
+        _vm.ShowMessage("Hotshare settings applied");
+        await _vm.RefreshHotshareAfterSettingsChangeAsync();
+    }
 
     public async Task ApplyDnsAsync()
     {
@@ -325,14 +404,29 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             s.KcpNoDelay = _kcpNoDelay;
             s.DnsPollIntervalMs = dnsPoll;
             s.DnsMaxPollIntervalMs = dnsMaxPoll;
+            s.ProbeOnConnect = _probeOnConnect;
             s.TrafficMode = trafficMode;
             s.CloseToTray = _closeToTray;
             s.ManageSystemProxy = _manageSystemProxy;
+            var probe = new AppSettings
+            {
+                SendBufferKb = sendBufferKb,
+                RecvBufferKb = recvBufferKb,
+                Cipher = cipher,
+                TcpNoDelay = _tcpNoDelay,
+                KcpNoDelay = _kcpNoDelay,
+                ConnectTimeoutSec = connectTimeoutSec,
+                DnsPollIntervalMs = dnsPoll,
+                DnsMaxPollIntervalMs = dnsMaxPoll,
+                ProbeOnConnect = _probeOnConnect,
+            };
+            s.TransportPreset = Options.MatchTransportPresetWire(probe);
         });
         SyncFromState();
         _vm.ShowMessage("Settings applied");
         if ((socksChanged || modeChanged) && _vm.Vpn.IsActive)
             _vm.ShowMessage("Reconnect to apply the new port / traffic mode");
+        await _vm.RefreshHotshareAfterSettingsChangeAsync();
     }
 
     public void Discard() => SyncFromState();

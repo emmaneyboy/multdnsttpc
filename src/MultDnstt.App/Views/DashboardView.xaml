@@ -276,10 +276,74 @@
                                 <TextBlock Text="{Binding TotalConnsText}" Style="{StaticResource SessionValue}" />
                             </Grid>
                             <Border Style="{StaticResource Divider}" Margin="0,3,0,8" />
-                            <Grid>
+                            <Grid Margin="0,0,0,7">
                                 <TextBlock Text="UDP gateway pin" Style="{StaticResource SessionLabel}" />
                                 <TextBlock Text="{Binding UdpgwPinnedText}" Style="{StaticResource SessionValue}" />
                             </Grid>
+                            <Grid>
+                                <TextBlock Text="UDP health" Style="{StaticResource SessionLabel}" />
+                                <Border HorizontalAlignment="Right" Style="{StaticResource ChipBorder}"
+                                        Background="{Binding UdpgwHealthKind, Converter={StaticResource KindBrush}}">
+                                    <TextBlock Text="{Binding UdpgwHealthText}" FontSize="11" FontWeight="SemiBold" TextWrapping="NoWrap"
+                                               Foreground="{Binding UdpgwHealthKind, Converter={StaticResource KindBrush}, ConverterParameter=fg}" />
+                                </Border>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Hotshare -->
+                    <Border Style="{StaticResource CardBlock}">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel>
+                                    <TextBlock Text="Hotshare" Style="{StaticResource CardTitle}" />
+                                    <TextBlock Text="Share the local SOCKS5 + HTTP proxy on your LAN" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <CheckBox Style="{StaticResource SwitchCheckBox}" IsChecked="{Binding HotshareEnabled, Mode=TwoWay}"
+                                          HorizontalAlignment="Right" VerticalAlignment="Top" ToolTip="Toggle LAN sharing" />
+                            </Grid>
+                            <TextBlock Text="{Binding HotshareStatusText}" Style="{StaticResource Muted}" Margin="0,8,0,0" />
+                            <TextBlock Text="{Binding HotshareLanListDisplay}" Style="{StaticResource Caption}" Margin="0,4,0,0" />
+
+                            <StackPanel Visibility="{Binding HotshareActive, Converter={StaticResource BoolVis}}" Margin="0,10,0,0">
+                                <TextBlock Text="SOCKS5 URL" Style="{StaticResource MetaLabel}" />
+                                <Grid Margin="0,2,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding HotshareSocksUrl, Mode=OneWay}" IsReadOnly="True"
+                                             Style="{StaticResource InputBox}" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" />
+                                    <Button Grid.Column="1" Content="Copy" Click="CopySocks_Click" Style="{StaticResource TextButton}" Margin="4,0,0,0" />
+                                </Grid>
+                                <TextBlock Text="HTTP proxy URL" Style="{StaticResource MetaLabel}" />
+                                <Grid Margin="0,2,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding HotshareHttpUrl, Mode=OneWay}" IsReadOnly="True"
+                                             Style="{StaticResource InputBox}" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" />
+                                    <Button Grid.Column="1" Content="Copy" Click="CopyHttp_Click" Style="{StaticResource TextButton}" Margin="4,0,0,0" />
+                                </Grid>
+
+                                <WrapPanel Margin="0,0,0,4">
+                                    <RadioButton Content="SOCKS QR" GroupName="HotshareQr" Style="{StaticResource ChipRadio}"
+                                                 IsChecked="{Binding HotshareQrTarget, Converter={StaticResource EqualsConv}, ConverterParameter=socks, Mode=TwoWay}" />
+                                    <RadioButton Content="HTTP QR" GroupName="HotshareQr" Style="{StaticResource ChipRadio}"
+                                                 IsChecked="{Binding HotshareQrTarget, Converter={StaticResource EqualsConv}, ConverterParameter=http, Mode=TwoWay}" />
+                                </WrapPanel>
+
+                                <Border Background="White" Padding="8" CornerRadius="10" HorizontalAlignment="Center"
+                                        Visibility="{Binding HasHotshareQr, Converter={StaticResource BoolVis}}">
+                                    <Image Source="{Binding HotshareQrImage}" Width="220" Height="220" Stretch="Uniform"
+                                           SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="HighQuality" />
+                                </Border>
+                                <TextBlock Text="{Binding HotshareQrCaption}" Style="{StaticResource Caption}" HorizontalAlignment="Center" Margin="0,6,0,0" />
+                                <TextBlock Text="{Binding HotshareQrUrlText}" Style="{StaticResource Mono}" FontSize="11" Margin="0,4,0,0"
+                                           Visibility="{Binding HasHotshareQr, Converter={StaticResource BoolVis}}" />
+                                <TextBlock Text="{Binding HotshareBandwidthWarning}" Style="{StaticResource Caption}" Margin="0,8,0,0" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 

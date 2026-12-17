@@ -35,12 +35,13 @@ type udpgwManager struct {
 	wg     sync.WaitGroup
 	ln     net.Listener
 
-	mu        sync.Mutex
-	sessions  map[string]*udpgwSession
-	pinned    string
-	datagrams int64
-	failovers int64
-	lastErr   string
+	mu          sync.Mutex
+	sessions    map[string]*udpgwSession
+	pinned      string
+	pinnedSince time.Time
+	datagrams   int64
+	failovers   int64
+	lastErr     string
 }
 
 func newUDPGWManager(e *Engine) *udpgwManager {
@@ -88,6 +89,7 @@ func (m *udpgwManager) close() {
 	}
 	m.sessions = make(map[string]*udpgwSession)
 	m.pinned = ""
+	m.pinnedSince = time.Time{}
 	m.mu.Unlock()
 	for _, s := range sessions {
 		s.close()
@@ -138,34 +140,45 @@ func (m *udpgwManager) acceptLoop() {
 // pinned clone's 127.0.0.1:7300 over a direct-tcpip channel.
 func (m *udpgwManager) proxyLocal(conn net.Conn) {
 	defer conn.Close()
-	c := m.pick()
-	if c == nil {
-		return
-	}
 	cfg := m.eng.config()
 	timeout := 30 * time.Second
 	if seconds := cfg.ConnectTimeoutSec; seconds > 0 {
 		timeout = time.Duration(seconds) * time.Second
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, timeout)
-	defer cancel()
-	remote, err := c.dialRaw(ctx, cfg.UdpGwRemote)
-	if err != nil {
-		m.setErr(err)
-		m.eng.logs.debugf("udpgw", "local bridge dial failed: %v", err)
+	tried := map[string]bool{}
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		c := m.selectCloneExcluding(tried)
+		if c == nil {
+			break
+		}
+		tried[c.cfg.ID] = true
+		ctx, cancel := context.WithTimeout(m.ctx, timeout)
+		remote, err := c.dialRaw(ctx, cfg.UdpGwRemote)
+		cancel()
+		if err != nil {
+			lastErr = err
+			c.noteFailure(err)
+			m.setErr(err)
+			m.eng.logs.debugf("udpgw", "local bridge dial via %s failed: %v", c.cfg.Name, err)
+			continue
+		}
+		c.markTraffic()
+		defer remote.Close()
+		pipeConns(conn, remote)
 		return
 	}
-	c.markTraffic()
-	defer remote.Close()
-	pipeConns(conn, remote)
+	if lastErr != nil {
+		m.setErr(lastErr)
+	}
 }
 
 func (m *udpgwManager) maintenanceLoop() {
 	defer m.wg.Done()
-	// badvpn disconnects a client after 20 s without traffic, so keepalives
-	// must be comfortably below that; checking the pin every third tick keeps
-	// the original ~24 s cadence.
-	ticker := time.NewTicker(8 * time.Second)
+	// Check pin health every 3 s so a degraded tunnel is replaced quickly;
+	// keepalives every second tick (6 s) stay well below badvpn's 20 s idle
+	// disconnect.
+	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 	ticks := 0
 	for {
@@ -175,19 +188,23 @@ func (m *udpgwManager) maintenanceLoop() {
 		case <-ticker.C:
 			ticks++
 
-			if ticks%3 == 0 {
-				m.mu.Lock()
-				pinned := m.pinned
-				m.mu.Unlock()
-				if pinned != "" {
-					c := m.eng.cloneByID(pinned)
-					if c == nil || !c.usable(nil) {
-						m.eng.logs.warnf("udpgw", "pinned clone is unhealthy; re-pinning UDP")
-						m.pick()
+			m.mu.Lock()
+			pinned := m.pinned
+			m.mu.Unlock()
+			if pinned != "" {
+				c := m.eng.cloneByID(pinned)
+				if c == nil || !c.usable(nil) {
+					m.eng.logs.warnf("udpgw", "pinned clone is degraded or unhealthy; re-pinning UDP")
+					repinned := m.pickExcluding(nil)
+					if repinned != nil && repinned.cfg.ID != pinned {
+						m.eng.logs.infof("udpgw", "UDP re-pinned to %s", repinned.cfg.Name)
 					}
 				}
 			}
 
+			if ticks%2 != 0 {
+				continue
+			}
 			m.mu.Lock()
 			sessions := make([]*udpgwSession, 0, len(m.sessions))
 			for _, s := range m.sessions {
@@ -207,28 +224,35 @@ func (m *udpgwManager) maintenanceLoop() {
 // pick returns the sticky clone, re-pinning only when the current pin is no
 // longer healthy.
 func (m *udpgwManager) pick() *clone {
+	return m.pickExcluding(nil)
+}
+
+func (m *udpgwManager) pickExcluding(tried map[string]bool) *clone {
 	m.mu.Lock()
 	pinnedID := m.pinned
 	m.mu.Unlock()
 
-	if pinnedID != "" {
+	if pinnedID != "" && (tried == nil || !tried[pinnedID]) {
 		if c := m.eng.cloneByID(pinnedID); c != nil && c.usable(nil) {
 			return c
 		}
 	}
-	c := m.eng.pickClone(nil)
+	c := m.eng.pickClone(tried)
 	if c == nil {
 		m.setErr(errors.New("no healthy clone available for UDP"))
 		return nil
 	}
 	m.mu.Lock()
-	if m.pinned != "" && m.pinned != c.cfg.ID {
-		m.failovers++
-		m.eng.logs.warnf("udpgw", "UDP failover -> clone %s", c.cfg.Name)
-	} else {
-		m.eng.logs.infof("udpgw", "UDP pinned to clone %s", c.cfg.Name)
+	if m.pinned != c.cfg.ID {
+		if m.pinned != "" {
+			m.failovers++
+			m.eng.logs.warnf("udpgw", "UDP failover -> clone %s", c.cfg.Name)
+		} else {
+			m.eng.logs.infof("udpgw", "UDP pinned to clone %s", c.cfg.Name)
+		}
+		m.pinned = c.cfg.ID
+		m.pinnedSince = time.Now()
 	}
-	m.pinned = c.cfg.ID
 	m.mu.Unlock()
 	return c
 }
@@ -236,11 +260,15 @@ func (m *udpgwManager) pick() *clone {
 // selectClone keeps flows pinned when sticky UDP is enabled; otherwise each
 // datagram is balanced independently by the configured strategy.
 func (m *udpgwManager) selectClone() *clone {
+	return m.selectCloneExcluding(nil)
+}
+
+func (m *udpgwManager) selectCloneExcluding(tried map[string]bool) *clone {
 	cfg := m.eng.config()
 	if cfg.StickyUDP {
-		return m.pick()
+		return m.pickExcluding(tried)
 	}
-	c := m.eng.pickClone(nil)
+	c := m.eng.pickClone(tried)
 	if c == nil {
 		m.setErr(errors.New("no healthy clone available for UDP"))
 	}
@@ -284,15 +312,18 @@ func (m *udpgwManager) send(dst *net.UDPAddr, payload []byte, client *net.UDPAdd
 		return errors.New("udp gateway is disabled in settings")
 	}
 	var lastErr error
+	tried := map[string]bool{}
 	for attempt := 0; attempt < 2; attempt++ {
-		c := m.selectClone()
+		c := m.selectCloneExcluding(tried)
 		if c == nil {
-			return errors.New("no healthy clone available for UDP")
+			break
 		}
+		tried[c.cfg.ID] = true
 		s, err := m.session(c)
 		if err != nil {
 			lastErr = err
 			m.setErr(err)
+			c.noteFailure(err)
 			continue
 		}
 		if err := s.send(dst, payload, client); err != nil {
@@ -304,6 +335,7 @@ func (m *udpgwManager) send(dst *net.UDPAddr, payload []byte, client *net.UDPAdd
 				delete(m.sessions, c.cfg.ID)
 			}
 			m.mu.Unlock()
+			c.noteFailure(err)
 			continue
 		}
 		c.txBytes.Add(int64(len(payload)))
@@ -313,7 +345,7 @@ func (m *udpgwManager) send(dst *net.UDPAddr, payload []byte, client *net.UDPAdd
 		return nil
 	}
 	if lastErr == nil {
-		lastErr = errors.New("udpgw send failed")
+		lastErr = errors.New("no healthy clone available for UDP")
 	}
 	return lastErr
 }
@@ -331,6 +363,7 @@ func (m *udpgwManager) onCloneDown(id string) {
 	delete(m.sessions, id)
 	if m.pinned == id {
 		m.pinned = ""
+		m.pinnedSince = time.Time{}
 	}
 	m.mu.Unlock()
 	if s != nil {
@@ -359,22 +392,78 @@ func (m *udpgwManager) snapshot() UdpGwSnapshot {
 	m.mu.Lock()
 	sessions := len(m.sessions)
 	pinned := m.pinned
-	out := UdpGwSnapshot{
-		Enabled:        cfg.UdpGwEnabled,
-		PinnedCloneID:  pinned,
-		Datagrams:      m.datagrams,
-		Failovers:      m.failovers,
-		ActiveSessions: sessions,
-		LocalAddr:      net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.UdpGwPort)),
-		LastError:      m.lastErr,
+	pinnedSince := m.pinnedSince
+	localAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.UdpGwPort))
+	ln := m.ln
+	if ln != nil {
+		localAddr = ln.Addr().String()
 	}
+	out := UdpGwSnapshot{
+		Enabled:       cfg.UdpGwEnabled,
+		PinnedCloneID: pinned,
+		Datagrams:     m.datagrams,
+		Failovers:     m.failovers,
+		ActiveSessions: sessions,
+		LocalAddr:     localAddr,
+		LastError:     m.lastErr,
+	}
+	if !pinnedSince.IsZero() {
+		out.PinnedSinceMs = pinnedSince.UnixMilli()
+	}
+	hasListener := ln != nil
 	m.mu.Unlock()
 	if pinned != "" {
 		if c := m.eng.cloneByID(pinned); c != nil {
 			out.PinnedCloneName = c.cfg.Name
+			out.PinnedCloneState = string(c.stateNow())
 		}
 	}
+
+	anyHealthy := false
+	anyDegraded := false
+	for _, c := range m.eng.cloneList() {
+		c.mu.RLock()
+		state := c.state
+		sess := c.sess
+		c.mu.RUnlock()
+		if sess == nil {
+			continue
+		}
+		if state == StateHealthy {
+			anyHealthy = true
+		} else if state == StateDegraded {
+			anyDegraded = true
+		}
+	}
+	switch {
+	case !cfg.UdpGwEnabled:
+		out.Health = "disabled"
+	case !hasListener:
+		out.Health = "unavailable"
+	case pinned != "" && out.PinnedCloneState == string(StateHealthy):
+		out.Health = "healthy"
+	case pinned != "" && out.PinnedCloneState == string(StateDegraded):
+		out.Health = "degraded"
+	case anyHealthy:
+		out.Health = "healthy"
+	case anyDegraded:
+		out.Health = "degraded"
+	default:
+		out.Health = "unavailable"
+	}
 	return out
+}
+
+func inactiveUDPGWSnapshot(cfg Config) UdpGwSnapshot {
+	health := "unavailable"
+	if !cfg.UdpGwEnabled {
+		health = "disabled"
+	}
+	return UdpGwSnapshot{
+		Enabled:   cfg.UdpGwEnabled,
+		Health:    health,
+		LocalAddr: net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.UdpGwPort)),
+	}
 }
 
 // udpgwSend is used by the SOCKS5 UDP relay. The client address identifies the
@@ -564,6 +653,9 @@ func (s *udpgwSession) closeWithError(err error) {
 	}
 	s.mgr.setErr(err)
 	s.mgr.eng.logs.debugf("udpgw", "session for clone %s closed: %v", s.cloneID, err)
+	if c := s.mgr.eng.cloneByID(s.cloneID); c != nil {
+		c.noteFailure(err)
+	}
 	_ = s.conn.Close()
 }
 

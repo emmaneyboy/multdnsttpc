@@ -69,12 +69,15 @@
                                     <TextBlock Text="{Binding RttText}" Style="{StaticResource Caption}" Margin="0,0,14,0" />
                                     <TextBlock Text="{Binding ConnsText}" Style="{StaticResource Caption}" Margin="0,0,14,0" />
                                     <TextBlock Text="{Binding UptimeText}" Style="{StaticResource Caption}" Margin="0,0,14,0" />
-                                    <TextBlock Text="{Binding PriorityText}" Style="{StaticResource Caption}" />
+                                    <TextBlock Text="{Binding PriorityText}" Style="{StaticResource Caption}" Margin="0,0,14,0" />
+                                    <TextBlock Text="{Binding ScoreText}" Style="{StaticResource Caption}" />
                                 </StackPanel>
 
                                 <TextBlock Text="{Binding TrafficText}" FontSize="12.5" Margin="0,6,0,0" />
                                 <TextBlock Text="{Binding ResolverNames}" Style="{StaticResource Caption}" Margin="0,4,0,0"
                                            Visibility="{Binding HasResolverNames, Converter={StaticResource BoolVis}}" />
+                                <TextBlock Text="{Binding FailureText}" Style="{StaticResource Caption}" Margin="0,4,0,0"
+                                           Visibility="{Binding HasFailureInfo, Converter={StaticResource BoolVis}}" />
                                 <TextBlock Text="{Binding LastError}" Foreground="{DynamicResource ErrorBrush}" FontSize="11.5" Margin="0,4,0,0"
                                            Visibility="{Binding HasError, Converter={StaticResource BoolVis}}" />
 
@@ -83,6 +86,7 @@
                                 <StackPanel Orientation="Horizontal">
                                     <Button Content="Edit" Tag="{Binding Id}" Click="Edit_Click" Style="{StaticResource TextButton}" />
                                     <Button Content="Duplicate" Tag="{Binding Id}" Click="Duplicate_Click" Style="{StaticResource TextButton}" Margin="2,0,0,0" />
+                                    <Button Content="Recover" Tag="{Binding Id}" Click="Recover_Click" Style="{StaticResource TextButton}" Margin="2,0,0,0" />
                                     <Button Content="Delete" Tag="{Binding Id}" Click="Delete_Click" Style="{StaticResource DangerTextButton}" Margin="2,0,0,0" />
                                 </StackPanel>
                                 <Grid Margin="0,2,0,0">

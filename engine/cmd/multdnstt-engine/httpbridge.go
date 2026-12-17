@@ -2,6 +2,9 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -15,36 +18,93 @@ import (
 	"time"
 )
 
-// httpSocksBridge is a loopback-only HTTP proxy (plain HTTP + CONNECT) that
-// forwards every request to the engine's SOCKS5 balancer. The Windows system
-// proxy setting only understands HTTP proxies, so this bridge is what makes
-// "system proxy mode" usable from browsers without extra configuration.
+type httpBridgeOptions struct {
+	BindHost    string
+	Port        int
+	SocksPort   int
+	AuthEnabled bool
+	AuthUser    string
+	AuthPass    string
+}
+
+// httpSocksBridge is an HTTP proxy (plain HTTP + CONNECT) that forwards every
+// request to the engine's SOCKS5 balancer. It binds 127.0.0.1 unless Hotshare
+// exposes it on a LAN interface; even when exposed it always dials SOCKS over
+// loopback. Optional Basic proxy auth is enforced only when configured for an
+// enabled share.
 type httpSocksBridge struct {
 	ln        net.Listener
 	socksAddr string
 	port      int
+	bindHost  string
+	socksPort int
+
+	authEnabled bool
+	authUser    string
+	authPass    string
+
 	wg        sync.WaitGroup
 	closeOnce sync.Once
 }
 
+// startHTTPBridge keeps the loopback-only, no-auth behaviour used by the
+// default system-proxy mode (and by the existing unit tests).
 func startHTTPBridge(socksPort int) (*httpSocksBridge, error) {
 	if socksPort <= 0 || socksPort >= 65535 {
 		return nil, fmt.Errorf("invalid socks port %d", socksPort)
 	}
-	port := socksPort + 1
-	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	return startHTTPBridgeWithOptions(httpBridgeOptions{
+		BindHost:  "127.0.0.1",
+		Port:      socksPort + 1,
+		SocksPort: socksPort,
+	})
+}
+
+func startHTTPBridgeWithOptions(opts httpBridgeOptions) (*httpSocksBridge, error) {
+	if opts.SocksPort <= 0 || opts.SocksPort > 65535 {
+		return nil, fmt.Errorf("invalid socks port %d", opts.SocksPort)
+	}
+	bindHost := strings.TrimSpace(opts.BindHost)
+	if bindHost == "" {
+		bindHost = "127.0.0.1"
+	}
+	port := opts.Port
+	if port <= 0 || port > 65535 {
+		if opts.SocksPort < 65535 {
+			port = opts.SocksPort + 1
+		} else {
+			port = 10809
+		}
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort(bindHost, strconv.Itoa(port)))
 	if err != nil {
 		return nil, err
 	}
 	b := &httpSocksBridge{
-		ln:        ln,
-		socksAddr: net.JoinHostPort("127.0.0.1", strconv.Itoa(socksPort)),
-		port:      port,
+		ln:          ln,
+		socksAddr:   net.JoinHostPort("127.0.0.1", strconv.Itoa(opts.SocksPort)),
+		port:        port,
+		bindHost:    bindHost,
+		socksPort:   opts.SocksPort,
+		authEnabled: opts.AuthEnabled,
+		authUser:    opts.AuthUser,
+		authPass:    opts.AuthPass,
 	}
 	b.wg.Add(1)
 	go b.acceptLoop()
-	fmt.Fprintf(os.Stderr, "http bridge listening on 127.0.0.1:%d -> socks5://%s\n", port, b.socksAddr)
+	authLabel := "none"
+	if b.authEnabled {
+		authLabel = "userpass"
+	}
+	fmt.Fprintf(os.Stderr, "http bridge listening on %s -> socks5://%s (auth=%s)\n", ln.Addr(), b.socksAddr, authLabel)
 	return b, nil
+}
+
+func (b *httpSocksBridge) addr() string {
+	if b == nil || b.ln == nil {
+		return ""
+	}
+	return b.ln.Addr().String()
 }
 
 func (b *httpSocksBridge) close() {
@@ -90,13 +150,18 @@ func (b *httpSocksBridge) handle(conn net.Conn) {
 	}
 	_ = conn.SetDeadline(time.Time{})
 
+	if !b.authorized(conn, req) {
+		writeHTTPProxyAuthRequired(conn)
+		return
+	}
+
 	if req.Method == http.MethodConnect {
 		host, port, err := splitHostPortDefault(req.Host, 443)
 		if err != nil {
 			writeHTTPError(conn, http.StatusBadRequest, err.Error())
 			return
 		}
-		upstream, err := socks5Dial(b.socksAddr, host, port)
+		upstream, err := socks5Dial(b.socksAddr, host, port, b.socksUser(), b.socksPass())
 		if err != nil {
 			writeHTTPError(conn, http.StatusBadGateway, err.Error())
 			return
@@ -120,7 +185,7 @@ func (b *httpSocksBridge) handle(conn net.Conn) {
 		writeHTTPError(conn, http.StatusBadRequest, err.Error())
 		return
 	}
-	upstream, err := socks5Dial(b.socksAddr, host, port)
+	upstream, err := socks5Dial(b.socksAddr, host, port, b.socksUser(), b.socksPass())
 	if err != nil {
 		writeHTTPError(conn, http.StatusBadGateway, err.Error())
 		return
@@ -143,10 +208,80 @@ func (b *httpSocksBridge) handle(conn net.Conn) {
 	_, _ = io.Copy(conn, upstream)
 }
 
+func (b *httpSocksBridge) socksUser() string {
+	if b.authEnabled {
+		return b.authUser
+	}
+	return ""
+}
+
+func (b *httpSocksBridge) socksPass() string {
+	if b.authEnabled {
+		return b.authPass
+	}
+	return ""
+}
+
+func (b *httpSocksBridge) authorized(conn net.Conn, req *http.Request) bool {
+	if !b.authEnabled {
+		return true
+	}
+	header := strings.TrimSpace(req.Header.Get("Proxy-Authorization"))
+	if header == "" && isLoopbackConn(conn) {
+		// Windows' system proxy (WinINET) cannot send Proxy-Authorization, so
+		// loopback requests without credentials stay usable. LAN clients and
+		// any explicit bad credentials still have to authenticate.
+		return true
+	}
+	const prefix = "Basic "
+	if len(header) < len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
+		return false
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(header[len(prefix):]))
+	if err != nil {
+		return false
+	}
+	user, pass, ok := strings.Cut(string(decoded), ":")
+	if !ok {
+		return false
+	}
+	return bridgeSecureEqual(user, b.authUser) && bridgeSecureEqual(pass, b.authPass)
+}
+
+func isLoopbackConn(conn net.Conn) bool {
+	if conn == nil {
+		return false
+	}
+	ra := conn.RemoteAddr()
+	if ra == nil {
+		return false
+	}
+	if tcp, ok := ra.(*net.TCPAddr); ok && tcp.IP != nil {
+		return tcp.IP.IsLoopback()
+	}
+	host, _, err := net.SplitHostPort(ra.String())
+	if err != nil {
+		host = ra.String()
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func bridgeSecureEqual(a, b string) bool {
+	ah := sha256.Sum256([]byte(a))
+	bh := sha256.Sum256([]byte(b))
+	return subtle.ConstantTimeCompare(ah[:], bh[:]) == 1
+}
+
 func writeHTTPError(w io.Writer, status int, message string) {
 	body := message + "\n"
 	_, _ = fmt.Fprintf(w, "HTTP/1.1 %d %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
 		status, http.StatusText(status), len(body), body)
+}
+
+func writeHTTPProxyAuthRequired(w io.Writer) {
+	body := "proxy authentication required\n"
+	_, _ = fmt.Fprintf(w, "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"multdnstt\"\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
 }
 
 func splitHostPortDefault(hostport string, defaultPort int) (string, int, error) {
@@ -170,8 +305,9 @@ func splitHostPortDefault(hostport string, defaultPort int) (string, int, error)
 
 // socks5Dial opens a SOCKS5 CONNECT tunnel to host:port through the local
 // balancer. Host names are sent as-is (ATYP domain) so the remote SSH server
-// resolves them.
-func socks5Dial(socksAddr, host string, port int) (net.Conn, error) {
+// resolves them. Optional RFC 1929 username/password credentials are sent when
+// the balancer requires them.
+func socks5Dial(socksAddr, host string, port int, user, pass string) (net.Conn, error) {
 	conn, err := net.DialTimeout("tcp", socksAddr, 10*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("socks dial: %w", err)
@@ -185,16 +321,42 @@ func socks5Dial(socksAddr, host string, port int) (net.Conn, error) {
 
 	// The tunnel can take a while to establish the SSH channel.
 	_ = conn.SetDeadline(time.Now().Add(40 * time.Second))
-	if _, err := conn.Write([]byte{0x05, 0x01, 0x00}); err != nil {
+	if _, err := conn.Write([]byte{0x05, 0x02, 0x00, 0x02}); err != nil {
 		return nil, err
 	}
 	resp := make([]byte, 2)
 	if _, err := io.ReadFull(conn, resp); err != nil {
 		return nil, err
 	}
-	if resp[0] != 0x05 || resp[1] != 0x00 {
-		return nil, errors.New("socks5 server rejected no-auth")
+	if resp[0] != 0x05 {
+		return nil, errors.New("invalid socks5 greeting reply")
 	}
+	switch resp[1] {
+	case 0x00:
+		// no auth
+	case 0x02:
+		if len(user) > 255 || len(pass) > 255 {
+			return nil, errors.New("socks5 credentials too long")
+		}
+		auth := make([]byte, 0, 3+len(user)+len(pass))
+		auth = append(auth, 0x01, byte(len(user)))
+		auth = append(auth, user...)
+		auth = append(auth, byte(len(pass)))
+		auth = append(auth, pass...)
+		if _, err := conn.Write(auth); err != nil {
+			return nil, err
+		}
+		aresp := make([]byte, 2)
+		if _, err := io.ReadFull(conn, aresp); err != nil {
+			return nil, err
+		}
+		if aresp[0] != 0x01 || aresp[1] != 0x00 {
+			return nil, errors.New("socks5 username/password authentication failed")
+		}
+	default:
+		return nil, errors.New("socks5 server rejected available auth methods")
+	}
+
 	req := make([]byte, 0, 7+len(host))
 	req = append(req, 0x05, 0x01, 0x00)
 	if ip := net.ParseIP(host); ip != nil {

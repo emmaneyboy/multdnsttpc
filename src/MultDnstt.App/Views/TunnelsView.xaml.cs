@@ -105,4 +105,10 @@ public partial class TunnelsView : UserControl
         if (sender is FrameworkElement { Tag: string id })
             await Vm.ReshuffleCloneResolverAsync(id);
     }
+
+    private async void Recover_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id })
+            await Vm.RecoverCloneAsync(id);
+    }
 }

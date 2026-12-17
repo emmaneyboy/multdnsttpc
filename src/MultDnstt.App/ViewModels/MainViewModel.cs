@@ -1,7 +1,9 @@
 using System.ComponentModel;
+using System.Net.NetworkInformation;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Windows.Media;
 using System.Windows.Threading;
 using MultDnstt.Models;
 using MultDnstt.Services;
@@ -24,6 +26,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private readonly SystemProxyService _proxy;
     private readonly Dispatcher _dispatcher;
     private readonly SemaphoreSlim _reconcileLock = new(1, 1);
+    private readonly SemaphoreSlim _hotshareSyncLock = new(1, 1);
 
     private Telemetry _telemetryData = new();
     private PingReport? _pingReport;
@@ -33,6 +36,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private string _logQuery = "";
     private string _diagnosticsTarget;
     private readonly HashSet<string> _revealedProfiles = new();
+    private readonly List<HotshareAddress> _lanAddresses = new();
+    private readonly DispatcherTimer _networkDebounceTimer;
+    private bool _hotshareFirewallAdded;
+    private string _hotshareFirewallPorts = "";
+    private string _hotshareQrTarget = "socks";
+    private ImageSource? _hotshareQrImage;
+    private string _hotshareQrUrl = "";
+    private int _hotshareQrGeneration;
+    private bool _hotshareQrQueued;
     private bool _toggling;
     private bool _disposed;
 
@@ -63,6 +75,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _logs.Changed += OnLogsChanged;
         _conn.StateChanged += OnConnectionStateChanged;
         _repo.State.Settings.ThemeMode ??= "system";
+        RefreshHotshareAddresses();
+        _networkDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+        _networkDebounceTimer.Tick += async (_, _) =>
+        {
+            _networkDebounceTimer.Stop();
+            await HandleNetworkChangeAsync();
+        };
+        NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
+        NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
     }
 
     // ------------------------------------------------------------------
@@ -79,7 +100,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         if (_disposed) return;
         _dispatcher.BeginInvoke(() =>
         {
+            if (_disposed) return;
             _telemetryData = telemetry;
+            RefreshHotshareQrIfNeeded();
             RaiseAll();
         });
     }
@@ -97,17 +120,22 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private void OnConnectionStateChanged(VpnState state)
     {
         if (_disposed) return;
-        _dispatcher.BeginInvoke(() =>
+        _dispatcher.BeginInvoke(() => { _ = HandleConnectionStateChangedUiAsync(state); });
+    }
+
+    private async Task HandleConnectionStateChangedUiAsync(VpnState state)
+    {
+        if (_disposed) return;
+        RaiseAll();
+        if (state.Phase == VpnPhase.Error && !string.IsNullOrEmpty(state.Message))
+            MessageShown?.Invoke(state.Message);
+        if (state.Phase == VpnPhase.Connected)
         {
-            RaiseAll();
-            if (state.Phase == VpnPhase.Error && !string.IsNullOrEmpty(state.Message))
-                MessageShown?.Invoke(state.Message);
-            if (state.Phase == VpnPhase.Connected)
-            {
-                // Pull one snapshot immediately so the dashboard updates without waiting a tick.
-                _ = RefreshTelemetryNowAsync();
-            }
-        });
+            // Pull one snapshot immediately so the dashboard updates without waiting a tick.
+            await RefreshTelemetryNowAsync();
+        }
+        await SyncHotshareRuntimeAsync();
+        RaiseAll();
     }
 
     private async Task RefreshTelemetryNowAsync()
@@ -128,6 +156,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 TunRunning = snap.Running,
                 UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             };
+            RefreshHotshareQrIfNeeded();
             RaiseAll();
         }
         catch
@@ -224,7 +253,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             try
             {
                 var report = await _conn.UpdateConfigAsync(config);
-                if (report != null) _logs.Local("info", "engine", $"reconcile: {report.Message}");
+                if (report != null)
+                {
+                    _logs.Local("info", "engine", $"reconcile: {report.Message}");
+                    if (report.SocksRebound || report.HttpProxyRebounded)
+                        _logs.Local("info", "engine", $"listeners rebound (socks={report.SocksRebound}, http={report.HttpProxyRebounded})");
+                }
             }
             catch (Exception ex)
             {
@@ -291,6 +325,315 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _logs.Local("info", "engine", "traffic counters reset");
         ShowMessage("Traffic counters reset");
         await RefreshTelemetryNowAsync();
+    }
+
+    public async Task RecoverCloneAsync(string id)
+    {
+        if (!_engine.HasEngine)
+        {
+            ShowMessage("Connect the tunnel before recovering a tunnel");
+            return;
+        }
+        try
+        {
+            await _conn.RecoverCloneAsync(id);
+            var name = State.Clones.FirstOrDefault(c => c.Id == id)?.Name ?? "tunnel";
+            ShowMessage($"Recovering {name}");
+            await RefreshTelemetryNowAsync();
+        }
+        catch (Exception ex)
+        {
+            _logs.Local("warn", "engine", "recover tunnel failed: " + ex.Message);
+            ShowMessage("Recover failed: " + ex.Message);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Hotshare (LAN sharing of the local SOCKS5 + HTTP bridge) + QR
+    // ------------------------------------------------------------------
+
+    private HotshareAddress? PreferredLanAddress =>
+        _lanAddresses.FirstOrDefault(a => a.IsPreferred) ?? _lanAddresses.FirstOrDefault();
+
+    public bool HotshareEnabled
+    {
+        get => Settings.HotshareEnabled;
+        set
+        {
+            if (_disposed || value == Settings.HotshareEnabled) return;
+            _ = SetHotshareEnabledAsync(value);
+        }
+    }
+
+    public async Task SetHotshareEnabledAsync(bool enabled)
+    {
+        if (_disposed || Settings.HotshareEnabled == enabled) return;
+        await PersistAsync(s => s.Settings.HotshareEnabled = enabled);
+        _logs.Local("info", "hotshare", enabled
+            ? "Hotshare enabled; shared listeners bind to the LAN when the tunnel is running"
+            : "Hotshare disabled; SOCKS5/HTTP listeners return to loopback only");
+        if (!enabled)
+        {
+            await Task.Run(() => HotshareService.RemoveFirewallRule(_logs));
+            _hotshareFirewallAdded = false;
+            _hotshareFirewallPorts = "";
+            _hotshareQrGeneration++;
+            _hotshareQrUrl = "";
+            _hotshareQrQueued = false;
+            _hotshareQrImage = null;
+        }
+        await SyncHotshareRuntimeAsync();
+        RaiseAll();
+    }
+
+    public async Task RefreshHotshareAfterSettingsChangeAsync()
+    {
+        await SyncHotshareRuntimeAsync();
+        RaiseAll();
+    }
+
+    private void RefreshHotshareAddresses()
+    {
+        try
+        {
+            var detected = HotshareService.DetectLanAddresses();
+            _lanAddresses.Clear();
+            _lanAddresses.AddRange(detected);
+        }
+        catch
+        {
+            _lanAddresses.Clear();
+        }
+    }
+
+    private void OnNetworkAddressChanged(object? sender, EventArgs e) => QueueNetworkChangeRefresh();
+
+    private void OnNetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e) => QueueNetworkChangeRefresh();
+
+    private void QueueNetworkChangeRefresh()
+    {
+        if (_disposed) return;
+        try
+        {
+            _dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_disposed) return;
+                _networkDebounceTimer.Stop();
+                _networkDebounceTimer.Start();
+            }));
+        }
+        catch
+        {
+            // App is shutting down.
+        }
+    }
+
+    private async Task HandleNetworkChangeAsync()
+    {
+        if (_disposed) return;
+        RefreshHotshareAddresses();
+        _logs.Local("info", "net", "network change detected; refreshing LAN share address and pushing engine config");
+        if (_engine.HasEngine)
+        {
+            // Under TUN, keep outbound engine sockets pinned to the current
+            // physical default interface so DNS/UDP failover cannot loop back
+            // into the Wintun routes.
+            await _conn.RefreshBindInterfaceAsync();
+            try { await _conn.NotifyNetworkChangeAsync(); }
+            catch (Exception ex) { _logs.Local("warn", "net", "network change notification failed: " + ex.Message); }
+            await ReconcileNowAsync();
+        }
+        await SyncHotshareRuntimeAsync();
+        RaiseAll();
+    }
+
+    public bool HotshareActive =>
+        Settings.HotshareEnabled &&
+        IsVpnConnected &&
+        _telemetryData.Engine.Running &&
+        PreferredLanAddress != null;
+
+    public List<HotshareAddress> LanAddresses => _lanAddresses;
+    public string HotshareLanIp => PreferredLanAddress?.Ip ?? "";
+    public string HotshareInterfaceText => PreferredLanAddress == null
+        ? "No usable LAN IPv4 address"
+        : $"{PreferredLanAddress.InterfaceName} · {PreferredLanAddress.Ip}";
+    public string HotshareLanListText => _lanAddresses.Count == 0
+        ? ""
+        : string.Join(", ", _lanAddresses.Select(a => a.Ip));
+    public string HotshareLanListDisplay => string.IsNullOrEmpty(HotshareLanListText) ? "" : "Reachable LAN IPs: " + HotshareLanListText;
+
+    public int HotshareSocksPort
+    {
+        get
+        {
+            var port = _telemetryData.Engine.Share.SocksPort;
+            if (port > 0) return port;
+            return Math.Clamp(Settings.SocksPort, 1024, 65534);
+        }
+    }
+
+    public int HotshareHttpPort
+    {
+        get
+        {
+            var port = _telemetryData.Engine.Share.HttpPort;
+            if (port > 0) return port;
+            return HotshareSocksPort + 1;
+        }
+    }
+
+    public bool HotshareAuthConfigured =>
+        string.Equals(Settings.HotshareAuthMode, "userpass", StringComparison.OrdinalIgnoreCase) &&
+        (!string.IsNullOrWhiteSpace(Settings.HotshareUsername) || !string.IsNullOrWhiteSpace(Settings.HotsharePassword));
+
+    public bool HotshareAuthActive => HotshareActive && HotshareAuthConfigured;
+
+    public string HotshareSocksUrl
+    {
+        get
+        {
+            var ip = HotshareLanIp;
+            if (string.IsNullOrEmpty(ip)) return "";
+            return HotshareService.BuildSocksUrl(ip, HotshareSocksPort, HotshareAuthConfigured,
+                (Settings.HotshareUsername ?? "").Trim(), Settings.HotsharePassword);
+        }
+    }
+
+    public string HotshareHttpUrl
+    {
+        get
+        {
+            var ip = HotshareLanIp;
+            if (string.IsNullOrEmpty(ip)) return "";
+            return HotshareService.BuildHttpUrl(ip, HotshareHttpPort, HotshareAuthConfigured,
+                (Settings.HotshareUsername ?? "").Trim(), Settings.HotsharePassword);
+        }
+    }
+
+    public string HotshareQrTarget
+    {
+        get => _hotshareQrTarget;
+        set
+        {
+            var target = string.Equals(value, "http", StringComparison.OrdinalIgnoreCase) ? "http" : "socks";
+            if (_hotshareQrTarget == target) return;
+            _hotshareQrTarget = target;
+            RefreshHotshareQrIfNeeded(force: true);
+            RaiseAll();
+        }
+    }
+
+    public string HotsharePrimaryUrl => _hotshareQrTarget == "http" ? HotshareHttpUrl : HotshareSocksUrl;
+    public ImageSource? HotshareQrImage => _hotshareQrImage;
+    public bool HasHotshareQr => HotshareActive && _hotshareQrImage != null;
+    public string HotshareQrCaption => _hotshareQrTarget == "http"
+        ? "Scan to configure an HTTP proxy"
+        : "Scan to configure a SOCKS5 proxy";
+    public string HotshareQrUrlText => HotshareActive ? HotsharePrimaryUrl : "";
+    public string HotshareAuthSummary => HotshareAuthConfigured ? "Username and password required" : "No authentication";
+    public string HotshareBandwidthWarning => "Only share on a trusted Wi-Fi/LAN. Other devices route through your tunnel; there is no per-client accounting or bandwidth limit.";
+
+    public string HotshareStatusText
+    {
+        get
+        {
+            if (!Settings.HotshareEnabled) return "Off — SOCKS5 and HTTP listeners stay on loopback only unless Hotshare is enabled.";
+            if (!IsVpnConnected) return "Connect the tunnel to start sharing the local SOCKS5 and HTTP proxy on your LAN.";
+            if (PreferredLanAddress == null) return "No usable LAN IPv4 address found. Connect Wi-Fi or Ethernet to share.";
+            if (!_telemetryData.Engine.Running) return "Engine is not running; share listeners are unavailable.";
+            return $"Sharing via {PreferredLanAddress.InterfaceName} ({PreferredLanAddress.Ip})";
+        }
+    }
+
+    private async Task SyncHotshareRuntimeAsync()
+    {
+        if (_disposed) return;
+        await _hotshareSyncLock.WaitAsync();
+        try
+        {
+            if (_disposed) return;
+            RefreshHotshareAddresses();
+            var active = HotshareActive;
+            if (active && Settings.HotshareFirewallRule)
+            {
+                var key = $"{HotshareSocksPort},{HotshareHttpPort}";
+                if (!_hotshareFirewallAdded || _hotshareFirewallPorts != key)
+                {
+                    var ports = new[] { HotshareSocksPort, HotshareHttpPort };
+                    var ok = await Task.Run(() => HotshareService.EnsureFirewallRule(ports, _logs));
+                    if (ok)
+                    {
+                        _hotshareFirewallAdded = true;
+                        _hotshareFirewallPorts = key;
+                    }
+                    else
+                    {
+                        _logs.Local("warn", "hotshare", "Windows Firewall rule was not added; LAN clients may need a manual inbound allow rule");
+                    }
+                }
+            }
+            else if (_hotshareFirewallAdded)
+            {
+                await Task.Run(() => HotshareService.RemoveFirewallRule(_logs));
+                _hotshareFirewallAdded = false;
+                _hotshareFirewallPorts = "";
+            }
+            RefreshHotshareQrIfNeeded();
+        }
+        finally
+        {
+            _hotshareSyncLock.Release();
+        }
+    }
+
+    private void RefreshHotshareQrIfNeeded(bool force = false)
+    {
+        if (_disposed) return;
+        var active = HotshareActive;
+        var url = active ? HotsharePrimaryUrl : "";
+        if (!active || string.IsNullOrEmpty(url))
+        {
+            _hotshareQrGeneration++;
+            _hotshareQrQueued = false;
+            if (_hotshareQrImage != null || _hotshareQrUrl.Length > 0)
+            {
+                _hotshareQrImage = null;
+                _hotshareQrUrl = "";
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HotshareQrImage)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasHotshareQr)));
+            }
+            return;
+        }
+        if (!force && url == _hotshareQrUrl && (_hotshareQrImage != null || _hotshareQrQueued)) return;
+        _hotshareQrUrl = url;
+        _hotshareQrQueued = true;
+        var generation = ++_hotshareQrGeneration;
+        _ = Task.Run<byte[]?>(() =>
+        {
+            try { return QrCodeService.GeneratePng(url, 8); }
+            catch { return null; }
+        }).ContinueWith(task =>
+        {
+            if (_disposed) return;
+            var bytes = task.IsCompletedSuccessfully ? task.Result : null;
+            try
+            {
+                _dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_disposed || generation != _hotshareQrGeneration) return;
+                    _hotshareQrQueued = false;
+                    try { _hotshareQrImage = bytes == null ? null : QrCodeService.ToBitmapImage(bytes); }
+                    catch { _hotshareQrImage = null; }
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HotshareQrImage)));
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasHotshareQr)));
+                }));
+            }
+            catch
+            {
+                // App is shutting down.
+            }
+        }, TaskScheduler.Default);
     }
 
     // ------------------------------------------------------------------
@@ -625,6 +968,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         await PersistAsync(s => s.Settings = new AppSettings());
         ThemeManager.Apply(_repo.State.Settings.ThemeMode);
         SettingsVm.SyncFromState();
+        await RefreshHotshareAfterSettingsChangeAsync();
         ShowMessage("Default settings restored (profiles and resolvers kept)");
     }
 
@@ -869,6 +1213,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                     LastError = snap?.LastError ?? "",
                     HasError = !string.IsNullOrWhiteSpace(snap?.LastError),
                     PoolText = $"{spec.ResolverIds.Count} resolver(s) in pool",
+                    ScoreText = snap != null ? $"score {snap.Score}" : "",
+                    FailureText = snap != null
+                        ? $"fail streak {snap.Failures} · soft {snap.SoftFailures} · resolver score {snap.ResolverScore}"
+                        : "",
+                    HasFailureInfo = snap != null && (snap.Failures > 0 || snap.SoftFailures > 0 || !string.IsNullOrWhiteSpace(snap.Resolver)),
                 });
             }
             return rows;
@@ -890,9 +1239,22 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         {
             var rttByAddress = _pingReport?.Resolvers.GroupBy(r => r.Address).ToDictionary(g => g.Key, g => g.Last())
                                ?? new Dictionary<string, PingResolver>();
+            var liveByAddress = _telemetryData.Engine.Resolvers.GroupBy(r => r.Address).ToDictionary(g => g.Key, g => g.Last());
             return _repo.State.Resolvers.Select(r =>
             {
                 rttByAddress.TryGetValue(r.Address, out var probe);
+                liveByAddress.TryGetValue(r.Address, out var live);
+                var parts = new List<string>();
+                if (probe != null)
+                    parts.Add($"Last probe: {Fmt.Rtt(probe.RttMs)}{(probe.Ok ? "" : " · " + probe.Error)}");
+                if (live != null && live.LastCheckedMs > 0)
+                {
+                    parts.Add($"RTT {Fmt.Rtt(live.RttMs)} · score {live.Score} · {Math.Round(live.SuccessRate * 100)}% ok");
+                    if (live.ConsecutiveFailures > 0 || live.Timeouts > 0 || live.Failures > 0)
+                        parts.Add($"streak {live.ConsecutiveFailures} · timeouts {live.Timeouts} · fails {live.Failures}");
+                    if (!string.IsNullOrWhiteSpace(live.LastError))
+                        parts.Add("last error: " + live.LastError);
+                }
                 return new ResolverRow
                 {
                     Id = r.Id,
@@ -901,13 +1263,67 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                     Address = r.Address,
                     TypeUpper = r.Type.ToUpperInvariant(),
                     Enabled = r.Enabled,
-                    ProbeText = probe != null
-                        ? $"Last probe: {Fmt.Rtt(probe.RttMs)}{(probe.Ok ? "" : " · " + probe.Error)}"
+                    ProbeText = parts.Count > 0
+                        ? string.Join(" · ", parts)
                         : "Not probed yet — run diagnostics to measure RTT.",
+                    LiveScoreText = live != null && live.LastCheckedMs > 0 ? $"score {live.Score}" : "",
                 };
             }).ToList();
         }
     }
+
+    public List<ResolverHealthRow> ResolverHealthRows
+    {
+        get
+        {
+            var live = _telemetryData.Engine.Resolvers;
+            if (live.Count > 0)
+            {
+                return live.Select(r =>
+                {
+                    var healthKind = r.LastCheckedMs == 0 ? "neutral" : r.Healthy && r.ConsecutiveFailures == 0 ? "healthy" : "warn";
+                    if (r.LastCheckedMs > 0 && !r.Healthy && r.ConsecutiveFailures > 0) healthKind = "error";
+                    var healthText = r.LastCheckedMs == 0 ? "Not probed" : r.Healthy && r.ConsecutiveFailures == 0 ? "Healthy" : "Degraded";
+                    var detail = $"{r.Type.ToUpperInvariant()} · score {r.Score} · RTT {Fmt.Rtt(r.RttMs)} · {Math.Round(r.SuccessRate * 100)}% ok · timeouts {r.Timeouts} · fails {r.Failures} · soft {r.SoftFailures} · in use {r.InUse}";
+                    return new ResolverHealthRow
+                    {
+                        Id = r.Id,
+                        Name = string.IsNullOrWhiteSpace(r.Name) ? r.Address : r.Name,
+                        Address = r.Address,
+                        HealthText = healthText,
+                        HealthKind = healthKind,
+                        DetailText = detail,
+                        Error = r.LastError,
+                        HasError = !string.IsNullOrWhiteSpace(r.LastError),
+                    };
+                }).ToList();
+            }
+            var pingByAddress = _pingReport?.Resolvers.GroupBy(r => r.Address).ToDictionary(g => g.Key, g => g.Last())
+                                ?? new Dictionary<string, PingResolver>();
+            return _repo.State.Resolvers.Where(r => r.Enabled).Select(r =>
+            {
+                pingByAddress.TryGetValue(r.Address, out var probe);
+                var healthKind = probe == null ? "neutral" : probe.Ok ? "healthy" : "error";
+                var healthText = probe == null ? "Not probed" : probe.Ok ? "Reachable" : "Unreachable";
+                var detail = probe == null
+                    ? $"{r.Type.ToUpperInvariant()} · run diagnostics to probe"
+                    : $"{r.Type.ToUpperInvariant()} · RTT {Fmt.Rtt(probe.RttMs)} · score {probe.Score} · {Math.Round(probe.SuccessRate * 100)}% ok · timeouts {probe.Timeouts} · in use {probe.InUse}";
+                return new ResolverHealthRow
+                {
+                    Id = r.Id,
+                    Name = string.IsNullOrWhiteSpace(r.Name) ? r.Address : r.Name,
+                    Address = r.Address,
+                    HealthText = healthText,
+                    HealthKind = healthKind,
+                    DetailText = detail,
+                    Error = probe?.Error ?? "",
+                    HasError = probe != null && !probe.Ok && !string.IsNullOrWhiteSpace(probe.Error),
+                };
+            }).ToList();
+        }
+    }
+
+    public bool HasResolverHealth => ResolverHealthRows.Count > 0;
 
     public List<DashboardCloneRow> DashboardClones
     {
@@ -1141,29 +1557,46 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool HasPingClones => _pingReport is { Clones.Count: > 0 };
     public bool HasPingResolvers => _pingReport is { Resolvers.Count: > 0 };
 
-    public List<PingCloneRow> PingCloneRows => _pingReport?.Clones.Select(c => new PingCloneRow
+    public List<PingCloneRow> PingCloneRows => _pingReport?.Clones.Select(c =>
     {
-        Id = c.Id,
-        Name = c.Name,
-        StateLabel = Fmt.StateLabel(string.IsNullOrWhiteSpace(c.State) ? (c.Ok ? "healthy" : "quarantined") : c.State),
-        StateKind = StateKind(string.IsNullOrWhiteSpace(c.State) ? (c.Ok ? "healthy" : "quarantined") : c.State),
-        Ok = c.Ok,
-        ResultText = c.Ok ? Fmt.Rtt(c.RttMs) : "failed",
-        Error = c.Error,
-        HasError = !c.Ok && !string.IsNullOrWhiteSpace(c.Error),
-        ErrorBrushKey = c.Ok ? "SuccessBrush" : "ErrorBrush",
+        var why = new List<string>();
+        if (!string.IsNullOrWhiteSpace(c.Resolver)) why.Add("resolver " + c.Resolver);
+        if (c.Score > 0) why.Add($"score {c.Score}");
+        if (c.ResolverScore > 0) why.Add($"resolver score {c.ResolverScore}");
+        why.Add($"fail streak {c.Failures}");
+        if (c.SoftFailures > 0) why.Add($"soft {c.SoftFailures}");
+        if (!string.IsNullOrWhiteSpace(c.LastError)) why.Add("last error: " + c.LastError);
+        return new PingCloneRow
+        {
+            Id = c.Id,
+            Name = c.Name,
+            StateLabel = Fmt.StateLabel(string.IsNullOrWhiteSpace(c.State) ? (c.Ok ? "healthy" : "quarantined") : c.State),
+            StateKind = StateKind(string.IsNullOrWhiteSpace(c.State) ? (c.Ok ? "healthy" : "quarantined") : c.State),
+            Ok = c.Ok,
+            ResultText = c.Ok ? Fmt.Rtt(c.RttMs) : "failed",
+            Error = c.Error,
+            HasError = !c.Ok && !string.IsNullOrWhiteSpace(c.Error),
+            ErrorBrushKey = c.Ok ? "SuccessBrush" : "ErrorBrush",
+            WhyText = string.Join(" · ", why),
+        };
     }).ToList() ?? new List<PingCloneRow>();
 
-    public List<PingResolverRow> PingResolverRows => _pingReport?.Resolvers.Select(r => new PingResolverRow
+    public List<PingResolverRow> PingResolverRows => _pingReport?.Resolvers.Select(r =>
     {
-        Id = r.Id,
-        Name = r.Name,
-        SubText = $"{r.Type.ToUpperInvariant()} · {r.Address}",
-        Ok = r.Ok,
-        ResultText = r.Ok ? Fmt.Rtt(r.RttMs) : "fail",
-        Error = r.Error,
-        HasError = !r.Ok && !string.IsNullOrWhiteSpace(r.Error),
-        ResultBrushKey = r.Ok ? "SuccessBrush" : "ErrorBrush",
+        var detail = $"{r.Type.ToUpperInvariant()} · {r.Address}";
+        if (r.Score > 0)
+            detail += $" · score {r.Score} · {Math.Round(r.SuccessRate * 100)}% ok · timeouts {r.Timeouts} · streak {r.ConsecutiveFailures}";
+        return new PingResolverRow
+        {
+            Id = r.Id,
+            Name = r.Name,
+            SubText = detail,
+            Ok = r.Ok,
+            ResultText = r.Ok ? Fmt.Rtt(r.RttMs) : "fail",
+            Error = !string.IsNullOrWhiteSpace(r.Error) ? r.Error : r.LastError,
+            HasError = (!r.Ok && !string.IsNullOrWhiteSpace(r.Error)) || !string.IsNullOrWhiteSpace(r.LastError),
+            ResultBrushKey = r.Ok ? "SuccessBrush" : "ErrorBrush",
+        };
     }).ToList() ?? new List<PingResolverRow>();
 
     public UdpGwSnapshot UdpgwSnapshot => _telemetryData.Engine.Udpgw;
@@ -1175,6 +1608,26 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public string UdpgwLocalBridgeText => string.IsNullOrWhiteSpace(UdpgwSnapshot.LocalAddr) ? $"127.0.0.1:{Settings.UdpgwPort}" : UdpgwSnapshot.LocalAddr;
     public string UdpgwLastError => UdpgwSnapshot.LastError;
     public bool HasUdpgwError => !string.IsNullOrWhiteSpace(UdpgwSnapshot.LastError);
+    public string UdpgwHealthText
+    {
+        get
+        {
+            var health = string.IsNullOrWhiteSpace(UdpgwSnapshot.Health)
+                ? (UdpgwSnapshot.Enabled ? "unavailable" : "disabled")
+                : UdpgwSnapshot.Health.ToLowerInvariant();
+            return char.ToUpperInvariant(health[0]) + health[1..];
+        }
+    }
+    public string UdpgwHealthKind => (UdpgwSnapshot.Health ?? "").ToLowerInvariant() switch
+    {
+        "healthy" => "healthy",
+        "degraded" => "warn",
+        "disabled" => "neutral",
+        _ => "error",
+    };
+    public string UdpgwPinnedStateText => string.IsNullOrWhiteSpace(UdpgwSnapshot.PinnedCloneState)
+        ? "—"
+        : Fmt.StateLabel(UdpgwSnapshot.PinnedCloneState);
 
     public void Dispose()
     {
@@ -1183,6 +1636,18 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _telemetry.Updated -= OnTelemetryUpdated;
         _logs.Changed -= OnLogsChanged;
         _conn.StateChanged -= OnConnectionStateChanged;
+        try
+        {
+            NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
+            NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
+            _networkDebounceTimer.Stop();
+        }
+        catch { /* ignore */ }
+        if (_hotshareFirewallAdded)
+        {
+            try { HotshareService.RemoveFirewallRule(_logs); } catch { /* ignore */ }
+            _hotshareFirewallAdded = false;
+        }
     }
 }
 
@@ -1233,6 +1698,9 @@ public sealed class CloneRow
     public string LastError { get; init; } = "";
     public bool HasError { get; init; }
     public string PoolText { get; init; } = "";
+    public string ScoreText { get; init; } = "";
+    public string FailureText { get; init; } = "";
+    public bool HasFailureInfo { get; init; }
 }
 
 public sealed class ResolverRow
@@ -1244,6 +1712,19 @@ public sealed class ResolverRow
     public string TypeUpper { get; init; } = "";
     public bool Enabled { get; init; }
     public string ProbeText { get; init; } = "";
+    public string LiveScoreText { get; init; } = "";
+}
+
+public sealed class ResolverHealthRow
+{
+    public string Id { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string Address { get; init; } = "";
+    public string HealthText { get; init; } = "";
+    public string HealthKind { get; init; } = "neutral";
+    public string DetailText { get; init; } = "";
+    public string Error { get; init; } = "";
+    public bool HasError { get; init; }
 }
 
 public sealed class DashboardCloneRow
@@ -1274,6 +1755,8 @@ public sealed class PingCloneRow
     public string Error { get; init; } = "";
     public bool HasError { get; init; }
     public string ErrorBrushKey { get; init; } = "SuccessBrush";
+    public string WhyText { get; init; } = "";
+    public bool HasWhy => !string.IsNullOrWhiteSpace(WhyText);
 }
 
 public sealed class PingResolverRow

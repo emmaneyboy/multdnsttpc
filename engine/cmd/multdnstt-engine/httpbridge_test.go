@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
@@ -195,6 +196,59 @@ func TestHTTPBridgePlainHTTPAndConnect(t *testing.T) {
 	}
 	if string(echo) != "ping" {
 		t.Fatalf("unexpected tunnel echo %q", echo)
+	}
+}
+
+func TestHTTPBridgeBasicAuth(t *testing.T) {
+	socksPort, closeMock := mockSocks(t, nil)
+	defer closeMock()
+
+	bridge, err := startHTTPBridgeWithOptions(httpBridgeOptions{
+		BindHost:    "127.0.0.1",
+		Port:        socksPort + 1,
+		SocksPort:   socksPort,
+		AuthEnabled: true,
+		AuthUser:    "user",
+		AuthPass:    "p@ss",
+	})
+	if err != nil {
+		t.Fatalf("startHTTPBridgeWithOptions: %v", err)
+	}
+	defer bridge.close()
+
+	connectStatus := func(auth string) string {
+		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", bridge.port), 5*time.Second)
+		if err != nil {
+			t.Fatalf("dial bridge: %v", err)
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		req := "CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\n"
+		if auth != "" {
+			req += "Proxy-Authorization: " + auth + "\r\n"
+		}
+		req += "\r\n"
+		if _, err := io.WriteString(conn, req); err != nil {
+			t.Fatalf("write CONNECT: %v", err)
+		}
+		line, err := bufio.NewReader(conn).ReadString('\n')
+		if err != nil {
+			t.Fatalf("read CONNECT status: %v", err)
+		}
+		return strings.TrimSpace(line)
+	}
+
+	bad := "Basic " + base64.StdEncoding.EncodeToString([]byte("user:wrong"))
+	if status := connectStatus(bad); !strings.Contains(status, " 407 ") {
+		t.Fatalf("bad credentials status = %q, want 407", status)
+	}
+	good := "Basic " + base64.StdEncoding.EncodeToString([]byte("user:p@ss"))
+	if status := connectStatus(good); !strings.Contains(status, " 200 ") {
+		t.Fatalf("good credentials status = %q, want 200", status)
+	}
+	// Loopback without credentials stays usable for the Windows system proxy.
+	if status := connectStatus(""); !strings.Contains(status, " 200 ") {
+		t.Fatalf("loopback no-auth status = %q, want 200", status)
 	}
 }
 

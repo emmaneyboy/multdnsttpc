@@ -11,7 +11,10 @@
                     <TextBlock Text="Keep-alive / probe target" Style="{StaticResource LabelText}" />
                     <TextBox Text="{Binding DiagnosticsTarget, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource InputBox}" Margin="0,5,0,0" />
                     <TextBlock Text="An SSH direct-tcpip channel is opened to this host and port through each tunnel." Style="{StaticResource Caption}" Margin="0,4,0,10" />
-                    <Button Content="{Binding PingButtonText}" Click="Run_Click" Style="{StaticResource PrimaryButton}" IsEnabled="{Binding CanRunPing}" MinWidth="180" HorizontalAlignment="Left" />
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="{Binding PingButtonText}" Click="Run_Click" Style="{StaticResource PrimaryButton}" IsEnabled="{Binding CanRunPing}" MinWidth="180" HorizontalAlignment="Left" />
+                        <Button Content="Re-probe resolvers" Click="Run_Click" Style="{StaticResource OutlineButton}" IsEnabled="{Binding CanRunPing}" Margin="8,0,0,0" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
 
@@ -74,7 +77,44 @@
                                     <TextBlock Grid.Column="2" Text="{Binding ResultText}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="NoWrap"
                                                Foreground="{Binding ErrorBrushKey, Converter={StaticResource BrushKey}}" />
                                 </Grid>
+                                <TextBlock Text="{Binding WhyText}" Style="{StaticResource Caption}" Margin="0,6,0,0"
+                                           Visibility="{Binding HasWhy, Converter={StaticResource BoolVis}}" />
                                 <TextBlock Text="{Binding Error}" Foreground="{DynamicResource ErrorBrush}" FontSize="11.5" Margin="0,6,0,0"
+                                           Visibility="{Binding HasError, Converter={StaticResource BoolVis}}" />
+                                <Button Content="Recover tunnel" Tag="{Binding Id}" Click="RecoverClone_Click" Style="{StaticResource TextButton}"
+                                        HorizontalAlignment="Left" Margin="0,4,0,-4" />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- Live resolver health -->
+            <TextBlock Text="Resolver health" FontSize="14" FontWeight="SemiBold" Margin="2,0,0,8"
+                       Visibility="{Binding HasResolverHealth, Converter={StaticResource BoolVis}}" />
+            <ItemsControl ItemsSource="{Binding ResolverHealthRows}" Margin="0,0,8,0"
+                          Visibility="{Binding HasResolverHealth, Converter={StaticResource BoolVis}}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,8" Padding="14,11">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Style="{StaticResource ChipBorder}" VerticalAlignment="Center"
+                                            Background="{Binding HealthKind, Converter={StaticResource KindBrush}}">
+                                        <TextBlock Text="{Binding HealthText}" FontSize="11" FontWeight="SemiBold" TextWrapping="NoWrap"
+                                                   Foreground="{Binding HealthKind, Converter={StaticResource KindBrush}, ConverterParameter=fg}" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Margin="10,0,0,0">
+                                        <TextBlock Text="{Binding Name}" Style="{StaticResource RowTitle}" />
+                                        <TextBlock Text="{Binding Address}" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock Text="{Binding DetailText}" Style="{StaticResource Caption}" Margin="0,6,0,0" />
+                                <TextBlock Text="{Binding Error}" Foreground="{DynamicResource ErrorBrush}" FontSize="11.5" Margin="0,4,0,0"
                                            Visibility="{Binding HasError, Converter={StaticResource BoolVis}}" />
                             </StackPanel>
                         </Border>
@@ -126,23 +166,33 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Enabled" Style="{StaticResource Muted}" Margin="0,0,0,5" />
-                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding UdpgwEnabledText}" Margin="0,0,0,5" />
-                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Pinned tunnel" Style="{StaticResource Muted}" Margin="0,0,0,5" />
-                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding UdpgwPinnedTextLong}" Margin="0,0,0,5" />
-                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Datagrams" Style="{StaticResource Muted}" Margin="0,0,0,5" />
-                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding UdpgwDatagramsText}" Margin="0,0,0,5" />
-                        <TextBlock Grid.Row="3" Grid.Column="0" Text="Failovers" Style="{StaticResource Muted}" Margin="0,0,0,5" />
-                        <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding UdpgwFailoversText}" Margin="0,0,0,5" />
-                        <TextBlock Grid.Row="4" Grid.Column="0" Text="Active sessions" Style="{StaticResource Muted}" Margin="0,0,0,5" />
-                        <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding UdpgwActiveSessionsText}" Margin="0,0,0,5" />
-                        <TextBlock Grid.Row="5" Grid.Column="0" Text="Local bridge" Style="{StaticResource Muted}" />
-                        <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding UdpgwLocalBridgeText}" Style="{StaticResource Mono}" />
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Health" Style="{StaticResource Muted}" Margin="0,0,0,5" />
+                        <Border Grid.Row="0" Grid.Column="1" Style="{StaticResource ChipBorder}" HorizontalAlignment="Left" Margin="0,0,0,5"
+                                Background="{Binding UdpgwHealthKind, Converter={StaticResource KindBrush}}">
+                            <TextBlock Text="{Binding UdpgwHealthText}" FontSize="11.5" FontWeight="SemiBold" TextWrapping="NoWrap"
+                                       Foreground="{Binding UdpgwHealthKind, Converter={StaticResource KindBrush}, ConverterParameter=fg}" />
+                        </Border>
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Enabled" Style="{StaticResource Muted}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding UdpgwEnabledText}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Pinned tunnel" Style="{StaticResource Muted}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding UdpgwPinnedTextLong}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="Pinned tunnel state" Style="{StaticResource Muted}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding UdpgwPinnedStateText}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="Datagrams" Style="{StaticResource Muted}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding UdpgwDatagramsText}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="5" Grid.Column="0" Text="Failovers" Style="{StaticResource Muted}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding UdpgwFailoversText}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="6" Grid.Column="0" Text="Active sessions" Style="{StaticResource Muted}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding UdpgwActiveSessionsText}" Margin="0,0,0,5" />
+                        <TextBlock Grid.Row="7" Grid.Column="0" Text="Local bridge" Style="{StaticResource Muted}" />
+                        <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding UdpgwLocalBridgeText}" Style="{StaticResource Mono}" />
                     </Grid>
                     <TextBlock Text="{Binding UdpgwLastError}" Foreground="{DynamicResource ErrorBrush}" FontSize="11.5" Margin="0,8,0,0"
                                Visibility="{Binding HasUdpgwError, Converter={StaticResource BoolVis}}" />
-                    <TextBlock Text="UDP traffic is pinned to one healthy tunnel at a time and fails over automatically if that tunnel degrades." Style="{StaticResource Caption}" Margin="0,10,0,0" />
+                    <TextBlock Text="UDP traffic is pinned to one healthy tunnel at a time and fails over automatically within a few seconds if that tunnel degrades." Style="{StaticResource Caption}" Margin="0,10,0,0" />
                 </StackPanel>
             </Border>
 

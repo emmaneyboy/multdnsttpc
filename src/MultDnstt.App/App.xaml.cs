@@ -163,6 +163,7 @@ public partial class App : Application
             {
                 _proxy.Restore(_logs ?? new LogStore());
             }
+            try { HotshareService.RemoveFirewallRule(_logs ?? new LogStore()); } catch { /* ignore */ }
             _vm?.Dispose();
             _telemetry?.Dispose();
             _tray?.Dispose();

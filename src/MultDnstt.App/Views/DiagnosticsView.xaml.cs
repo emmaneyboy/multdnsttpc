@@ -16,4 +16,10 @@ public partial class DiagnosticsView : UserControl
         if (DataContext is MainViewModel vm)
             await vm.RunPingAsync(vm.DiagnosticsTarget);
     }
+
+    private async void RecoverClone_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm && sender is FrameworkElement { Tag: string id })
+            await vm.RecoverCloneAsync(id);
+    }
 }

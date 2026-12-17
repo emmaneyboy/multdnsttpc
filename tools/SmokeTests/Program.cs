@@ -28,6 +28,7 @@ internal static class Program
             ("profile export / import helpers", TestProfileTransfer),
             ("view model state operations", TestViewModelOperations),
             ("import merge semantics", TestImportMerge),
+            ("hotshare config, transport presets and URL builder", TestHotshareConfigAndPresets),
             ("engine sidecar lifecycle + reconcile + telemetry", TestEngineLifecycle),
         };
         if (runRegistryTest) tests.Add(("system proxy apply/restore (registry)", TestSystemProxyRegistry));
@@ -357,6 +358,60 @@ internal static class Program
         await vm.ImportProfilesAsync("{\"profiles\":[]}");
         Assert(messages.Any(m => m.StartsWith("Import failed")), "invalid import reported");
         vm.Dispose();
+    }
+
+    private static Task TestHotshareConfigAndPresets()
+    {
+        var state = new AppState
+        {
+            Resolvers = new List<ResolverEntry> { new() { Id = "r1", Name = "CF", Address = "1.1.1.1:53", Type = "udp" } },
+            Profiles = new List<Profile>
+            {
+                new() { Id = "p1", Name = "Amsterdam", Domain = "t.example.com", PublicKey = new string('a', 64), SshHost = "127.0.0.1" },
+            },
+            Clones = new List<CloneSpec> { new() { Id = "c1", Name = "amsterdam-1234567890", ProfileId = "p1" } },
+        };
+        state.Settings.SocksPort = 10808;
+        state.Settings.HotshareEnabled = true;
+        state.Settings.HotshareAuthMode = "userpass";
+        state.Settings.HotshareUsername = "u ser";
+        state.Settings.HotsharePassword = "p@ss:w/rd";
+        var (ok, json, err) = EngineConfigFactory.Build(state);
+        Assert(ok && json != null, "share config built: " + err);
+        Assert(json!.Contains("\"share\":{"), "share block present in engine config");
+        Assert(json.Contains("\"enabled\":true"), "share enabled serialized");
+        Assert(json.Contains("\"socksPort\":10808") && json.Contains("\"httpPort\":10809"), "share ports serialized");
+        Assert(json.Contains("\"mode\":\"userpass\""), "share auth mode serialized");
+        Assert(json.Contains("\"probeOnConnect\":true"), "probeOnConnect serialized");
+
+        var socksUrl = HotshareService.BuildSocksUrl("192.168.1.20", 10808, true, "u ser", "p@ss:w/rd");
+        Assert(socksUrl == "socks5://u%20ser:p%40ss%3Aw%2Frd@192.168.1.20:10808", "socks URL escaping: " + socksUrl);
+        Assert(HotshareService.BuildHttpUrl("192.168.1.20", 10809, false, "", "") == "http://192.168.1.20:10809", "http URL without auth");
+
+        state.Settings.HotshareEnabled = false;
+        var (_, offJson, _) = EngineConfigFactory.Build(state);
+        Assert(offJson!.Contains("\"enabled\":false"), "share disabled serialized");
+        Assert(offJson.Contains("\"mode\":\"none\""), "auth mode disabled when Hotshare is off");
+
+        foreach (var p in Options.TransportPresets)
+        {
+            var s = new AppSettings
+            {
+                SendBufferKb = p.SendBufferKb,
+                RecvBufferKb = p.RecvBufferKb,
+                Cipher = p.Cipher,
+                TcpNoDelay = p.TcpNoDelay,
+                KcpNoDelay = p.KcpNoDelay,
+                ConnectTimeoutSec = p.ConnectTimeoutSec,
+                DnsPollIntervalMs = p.DnsPollIntervalMs,
+                DnsMaxPollIntervalMs = p.DnsMaxPollIntervalMs,
+                ProbeOnConnect = p.ProbeOnConnect,
+            };
+            Assert(Options.MatchTransportPresetWire(s) == p.Wire, "preset matching for " + p.Wire);
+        }
+        Assert(Options.MatchTransportPresetWire(new AppSettings()) == "balanced", "balanced preset is the default");
+        Assert(new AppSettings().Strategy == "adaptive", "adaptive balancing is the default");
+        return Task.CompletedTask;
     }
 
     private static async Task TestEngineLifecycle()

@@ -40,4 +40,22 @@ public partial class DashboardView : UserControl
         if (sender is FrameworkElement { Tag: string tag } && int.TryParse(tag, out var count))
             await Vm.AddClonesFromActiveAsync(count);
     }
+
+    private void CopySocks_Click(object sender, RoutedEventArgs e) => CopyUrl(Vm.HotshareSocksUrl, "SOCKS5 URL");
+
+    private void CopyHttp_Click(object sender, RoutedEventArgs e) => CopyUrl(Vm.HotshareHttpUrl, "HTTP proxy URL");
+
+    private void CopyUrl(string url, string label)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        try
+        {
+            Clipboard.SetText(url);
+            Vm.ShowMessage(label + " copied");
+        }
+        catch
+        {
+            Vm.ShowMessage("Could not copy to clipboard");
+        }
+    }
 }

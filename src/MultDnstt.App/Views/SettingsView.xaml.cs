@@ -18,6 +18,8 @@ public partial class SettingsView : UserControl
 
     private async void ApplyTransport_Click(object sender, RoutedEventArgs e) => await Vm.SettingsVm.ApplyTransportAsync();
 
+    private async void ApplyHotshare_Click(object sender, RoutedEventArgs e) => await Vm.SettingsVm.ApplyHotshareAsync();
+
     private void Discard_Click(object sender, RoutedEventArgs e) => Vm.SettingsVm.Discard();
 
     private async void Restore_Click(object sender, RoutedEventArgs e)

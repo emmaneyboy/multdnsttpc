@@ -33,6 +33,7 @@ type Engine struct {
 	order   []string
 	socks   *socksServer
 	udpgw   *udpgwManager
+	resolvers *resolverRegistry
 
 	startedAt time.Time
 	rr        atomic.Uint64
@@ -67,10 +68,12 @@ func NewEngine(configJSON string) (*Engine, error) {
 		return nil, err
 	}
 	e := &Engine{
-		cfg:    cfg,
-		clones: map[string]*clone{},
-		logs:   newLogRing(900, cfg.LogLevel),
+		cfg:       cfg,
+		clones:    map[string]*clone{},
+		resolvers: newResolverRegistry(),
+		logs:      newLogRing(900, cfg.LogLevel),
 	}
+	e.resolvers.syncConfig(cfg)
 	e.logs.infof("engine", "engine initialised with %d clone(s), strategy=%s", len(cfg.Clones), cfg.Strategy)
 	return e, nil
 }
@@ -122,6 +125,8 @@ func (e *Engine) Start() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	e.ctx = ctx
 	e.cancel = cancel
+	e.resolvers.syncConfig(cfg)
+	e.resolvers.clearClaims()
 	e.clones = make(map[string]*clone, len(cfg.Clones))
 	e.order = e.order[:0]
 	for _, cc := range cfg.Clones {
@@ -153,6 +158,7 @@ func (e *Engine) Start() error {
 
 	socks.start(ctx)
 	udpgw.start(ctx)
+	go e.resolverProbeLoop(ctx)
 
 	for _, id := range cfg.Clones {
 		e.mu.Lock()
@@ -163,7 +169,12 @@ func (e *Engine) Start() error {
 		}
 	}
 
-	e.logs.infof("engine", "engine started: socks5://%s:%d, %d clone(s)", cfg.SocksHost, cfg.SocksPort, len(cfg.Clones))
+	if cfg.Share.Enabled {
+		e.logs.infof("engine", "engine started: socks5://%s (LAN share enabled, bind=%s, auth=%s), %d clone(s)",
+			socks.addr(), cfg.effectiveSocksHost(), cfg.shareAuthLabel(), len(cfg.Clones))
+	} else {
+		e.logs.infof("engine", "engine started: socks5://%s (loopback only), %d clone(s)", socks.addr(), len(cfg.Clones))
+	}
 	return nil
 }
 
@@ -208,6 +219,7 @@ func (e *Engine) Stop() error {
 		}(c)
 	}
 	wg.Wait()
+	e.resolvers.clearClaims()
 	if ctx != nil {
 		select {
 		case <-ctx.Done():
@@ -254,6 +266,7 @@ func (e *Engine) UpdateConfig(configJSON string) (string, error) {
 	oldCfg := e.cfg
 	if !e.running {
 		e.cfg = cfg
+		e.resolvers.syncConfig(cfg)
 		e.logs.setLevel(cfg.LogLevel)
 		e.mu.Unlock()
 		e.logs.infof("engine", "configuration stored (%d clones); engine idle", len(cfg.Clones))
@@ -266,9 +279,14 @@ func (e *Engine) UpdateConfig(configJSON string) (string, error) {
 	var toStop []*clone
 	var toStart []*clone
 	report := ReconcileReport{Running: true}
+	listenerChanged := oldCfg.listenerFingerprint() != cfg.listenerFingerprint()
 	transportChanged := oldCfg.transportFingerprint() != cfg.transportFingerprint()
 	if transportChanged {
 		e.logs.infof("engine", "transport tuning changed; recycling all clones")
+	}
+	if listenerChanged {
+		e.logs.infof("engine", "listener configuration changed (share=%t bind=%s socksPort=%d auth=%s); rebinding SOCKS listener without recycling clones",
+			cfg.Share.Enabled, cfg.effectiveSocksHost(), cfg.effectiveSocksPort(), cfg.shareAuthLabel())
 	}
 
 	for _, cc := range cfg.Clones {
@@ -303,8 +321,13 @@ func (e *Engine) UpdateConfig(configJSON string) (string, error) {
 	for _, cc := range cfg.Clones {
 		e.order = append(e.order, cc.ID)
 	}
+	e.resolvers.syncConfig(cfg)
 	e.logs.setLevel(cfg.LogLevel)
 	e.mu.Unlock()
+
+	if listenerChanged {
+		report.SocksRebound = e.rebindSocks()
+	}
 
 	var stopWG sync.WaitGroup
 	for _, c := range toStop {
@@ -320,8 +343,8 @@ func (e *Engine) UpdateConfig(configJSON string) (string, error) {
 		c.start()
 	}
 
-	if oldCfg.SocksHost != cfg.SocksHost || oldCfg.SocksPort != cfg.SocksPort {
-		e.logs.warnf("engine", "SOCKS address change applies on the next connection; active sessions keep the old listener")
+	if oldCfg.listenerFingerprint() != cfg.listenerFingerprint() && !report.SocksRebound {
+		e.logs.warnf("engine", "SOCKS listener bind change did not complete; active sessions kept the previous listener")
 	}
 	if oldCfg.UdpGwEnabled != cfg.UdpGwEnabled || oldCfg.UdpGwPort != cfg.UdpGwPort || oldCfg.UdpGwRemote != cfg.UdpGwRemote {
 		e.rebindUDPGW()
@@ -349,13 +372,18 @@ func (e *Engine) rebindSocks() bool {
 	fresh, err := newSocksServer(e)
 	if err != nil {
 		e.logs.errorf("engine", "socks rebind failed: %v", err)
-		return old != nil
+		return false
 	}
 	e.mu.Lock()
 	e.socks = fresh
+	cfg := e.cfg
 	e.mu.Unlock()
 	fresh.start(ctx)
-	e.logs.infof("engine", "socks balancer rebound on port %d", e.config().SocksPort)
+	authLabel := "none"
+	if enabled, _, _ := cfg.effectiveShareAuth(); enabled {
+		authLabel = ShareAuthUserPass
+	}
+	e.logs.infof("engine", "socks balancer rebound on %s (share=%t, auth=%s)", fresh.addr(), cfg.Share.Enabled, authLabel)
 	return true
 }
 
@@ -421,19 +449,25 @@ func (e *Engine) Snapshot() string {
 	e.mu.Lock()
 	running := e.running
 	startedAt := e.startedAt
-	strategy := e.cfg.Strategy
-	socksAddr := net.JoinHostPort(e.cfg.SocksHost, strconv.Itoa(e.cfg.SocksPort))
+	cfg := e.cfg
 	clones := e.cloneSliceLocked()
 	udpgw := e.udpgw
+	share := e.shareSnapshotLocked()
 	e.mu.Unlock()
 
+	socksAddr := share.SocksAddr
+	if socksAddr == "" {
+		socksAddr = net.JoinHostPort(cfg.effectiveSocksHost(), strconv.Itoa(cfg.effectiveSocksPort()))
+	}
 	snap := Snapshot{
 		Running:     running,
 		Version:     Version(),
-		Strategy:    strategy,
+		Strategy:    cfg.Strategy,
 		SocksAddr:   socksAddr,
+		Share:       share,
 		StartedAtMs: startedAtMs(running, startedAt),
 		Clones:      make([]CloneSnapshot, 0, len(clones)),
+		Resolvers:   e.resolvers.snapshot(cfg),
 	}
 	now := time.Now()
 	for _, c := range clones {
@@ -455,8 +489,50 @@ func (e *Engine) Snapshot() string {
 	}
 	if udpgw != nil {
 		snap.UdpGw = udpgw.snapshot()
+	} else {
+		snap.UdpGw = inactiveUDPGWSnapshot(cfg)
 	}
 	return mustJSON(snap)
+}
+
+func (e *Engine) shareSnapshotLocked() ShareSnapshot {
+	cfg := e.cfg
+	authEnabled, _, _ := cfg.effectiveShareAuth()
+	host := cfg.effectiveSocksHost()
+	port := cfg.effectiveSocksPort()
+	socksAddr := net.JoinHostPort(host, strconv.Itoa(port))
+	active := false
+	if e.running && e.socks != nil {
+		socksAddr = e.socks.addr()
+		active = true
+	}
+	httpAddr := net.JoinHostPort(host, strconv.Itoa(cfg.Share.HttpPort))
+	authMode := ShareAuthNone
+	if authEnabled {
+		authMode = ShareAuthUserPass
+	}
+	return ShareSnapshot{
+		Enabled:   cfg.Share.Enabled,
+		Active:    active && cfg.Share.Enabled,
+		Bind:      host,
+		SocksAddr: socksAddr,
+		SocksPort: port,
+		HttpAddr:  httpAddr,
+		HttpPort:  cfg.Share.HttpPort,
+		AuthMode:  authMode,
+		HasAuth:   authEnabled,
+	}
+}
+
+// RecoverClone clears the failure state of one clone and wakes its supervisor
+// so it reconnects immediately without touching any other clone.
+func (e *Engine) RecoverClone(cloneID string) bool {
+	c := e.cloneByID(cloneID)
+	if c == nil {
+		return false
+	}
+	c.recover()
+	return true
 }
 
 func (e *Engine) cloneSliceLocked() []*clone {

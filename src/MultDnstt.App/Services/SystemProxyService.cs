@@ -158,6 +158,12 @@ public sealed class SystemProxyService
     public void RecoverIfNeeded(LogStore logs)
     {
         if (!HasBackup) return;
+        if (ReadBackup() == null)
+        {
+            logs.Local("warn", "proxy", "proxy_backup.json is unreadable; discarding the stale backup so the next connection records fresh settings");
+            try { File.Delete(BackupPath); } catch { /* ignore */ }
+            return;
+        }
         logs.Local("warn", "proxy", "found a saved proxy backup from a previous session; restoring system proxy settings");
         Restore(logs);
     }
