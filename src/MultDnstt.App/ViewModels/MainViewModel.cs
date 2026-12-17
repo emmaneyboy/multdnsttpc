@@ -50,6 +50,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private string _overviewMode = "tunnel";
     private string _firstRunTestResult = "";
     private readonly List<ThroughputSample> _throughputSamples = new();
+    private IReadOnlyList<ThroughputSample> _throughputSnapshot = Array.Empty<ThroughputSample>();
 
     public AppRepository Repository => _repo;
     public EngineProcess Engine => _engine;
@@ -120,6 +121,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _throughputSamples.Add(new ThroughputSample(stamp, tx, rx));
         if (_throughputSamples.Count > 90)
             _throughputSamples.RemoveRange(0, _throughputSamples.Count - 90);
+        // Publish a fresh immutable snapshot: WPF bindings skip a DP update when
+        // the bound getter returns the same list instance even if it was mutated.
+        _throughputSnapshot = _throughputSamples.ToArray();
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ThroughputHistory)));
     }
 
     private void OnLogsChanged()
@@ -1592,8 +1597,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             if (Vpn.Phase != VpnPhase.Connected) return false;
             var engine = _telemetryData.Engine;
             if (!engine.Running) return false;
-            var enabled = engine.Clones.Count(c => c.Enabled);
-            return enabled > 0 && engine.Healthy < enabled;
+            var enabled = engine.Clones.Where(c => c.Enabled).ToList();
+            if (enabled.Count == 0) return false;
+            var pending = enabled.Any(c => c.State is "connecting" or "reconnecting");
+            var problematic = enabled.Any(c => c.State is "degraded" or "quarantined" or "error" or "unavailable");
+            var healthy = enabled.Count(c => c.State == "healthy");
+            if (problematic) return true;
+            if (healthy == 0 && !pending) return true;
+            return healthy < enabled.Count && !pending;
         }
     }
 
@@ -1668,7 +1679,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public double RxBps => UsingTunnelCounters ? Telemetry.TunRxBps : _telemetryData.Engine.RxBps;
     public long TxBytes => UsingTunnelCounters ? Telemetry.TunTxBytes : _telemetryData.Engine.TotalTxBytes;
     public long RxBytes => UsingTunnelCounters ? Telemetry.TunRxBytes : _telemetryData.Engine.TotalRxBytes;
-    public IReadOnlyList<ThroughputSample> ThroughputHistory => _throughputSamples;
+    public IReadOnlyList<ThroughputSample> ThroughputHistory => _throughputSnapshot;
 
     public string TxRateText => Fmt.Rate(TxBps);
     public string RxRateText => Fmt.Rate(RxBps);
