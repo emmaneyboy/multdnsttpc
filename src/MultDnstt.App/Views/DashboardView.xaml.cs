@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using MultDnstt.Dialogs;
 using MultDnstt.ViewModels;
 
 namespace MultDnstt.Views;
@@ -23,6 +24,38 @@ public partial class DashboardView : UserControl
         if (DataContext is MainViewModel vm) await vm.ConnectLinkAsync(LinkBox.Text);
     }
 
+    private async void RecentLink_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string link } && DataContext is MainViewModel vm)
+            await vm.ConnectLinkAsync(link);
+    }
+
+    private async void RemoveRecentLink_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string link } && DataContext is MainViewModel vm)
+            await vm.RemoveRecentLinkAsync(link);
+    }
+
+    private async void ClearRecent_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm) await vm.ClearRecentLinksAsync();
+    }
+
+    private async void CreateProfile_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+        var dialog = new ProfileDialog(null, vm.State.Resolvers.ToList());
+        dialog.ShowDialog();
+        if (dialog.Result != null) await vm.SaveProfileAsync(dialog.Result);
+    }
+
+    private async void TestProfile_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm) await vm.TestActiveProfileAsync();
+    }
+
+    private void OpenShare_Click(object sender, RoutedEventArgs e) => Vm.Navigate("share");
+
     private async void Reconnect_Click(object sender, RoutedEventArgs e)
     {
         if (DataContext is MainViewModel vm) await vm.ReconnectAsync();
@@ -32,7 +65,6 @@ public partial class DashboardView : UserControl
     private void Logs_Click(object sender, RoutedEventArgs e) => Vm.Navigate("logs");
     private void Profiles_Click(object sender, RoutedEventArgs e) => Vm.Navigate("profiles");
     private void Settings_Click(object sender, RoutedEventArgs e) => Vm.Navigate("settings");
-    private void CreateProfile_Click(object sender, RoutedEventArgs e) => Vm.Navigate("profiles");
     private void ManageClones_Click(object sender, RoutedEventArgs e) => Vm.Navigate("tunnels");
 
     private async void Reset_Click(object sender, RoutedEventArgs e)
@@ -44,23 +76,5 @@ public partial class DashboardView : UserControl
     {
         if (sender is FrameworkElement { Tag: string tag } && int.TryParse(tag, out var count))
             await Vm.AddClonesFromActiveAsync(count);
-    }
-
-    private void CopySocks_Click(object sender, RoutedEventArgs e) => CopyUrl(Vm.HotshareSocksUrl, "SOCKS5 URL");
-
-    private void CopyHttp_Click(object sender, RoutedEventArgs e) => CopyUrl(Vm.HotshareHttpUrl, "HTTP proxy URL");
-
-    private void CopyUrl(string url, string label)
-    {
-        if (string.IsNullOrWhiteSpace(url)) return;
-        try
-        {
-            Clipboard.SetText(url);
-            Vm.ShowMessage(label + " copied");
-        }
-        catch
-        {
-            Vm.ShowMessage("Could not copy to clipboard");
-        }
     }
 }

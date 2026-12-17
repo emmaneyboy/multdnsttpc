@@ -33,7 +33,7 @@
             <Border Style="{StaticResource Card}" Margin="0,0,8,14">
                 <StackPanel>
                     <TextBlock Text="Background operation" Style="{StaticResource CardTitle}" />
-                    <TextBlock Text="When minimized, multdnstt keeps running in the notification area with its tunnel active. Closing the window asks whether to stay, minimize or quit. The application runs with administrator privileges, so quitting also disconnects the tunnel, removes the Wintun adapter and restores system proxy settings." Style="{StaticResource Muted}" Margin="0,6,0,0" />
+                    <TextBlock Text="When minimized, multdnstt keeps running in the notification area with its tunnel active. Click the tray icon for a mini window with connect, status and speed; closing the window asks whether to stay, minimize or quit. Quitting also disconnects the tunnel, removes the Wintun adapter and restores system proxy settings." Style="{StaticResource Muted}" Margin="0,6,0,0" />
                     <TextBlock Text="Windows proxy settings are backed up before connecting and restored on disconnect, exit, crash recovery or the next launch." Style="{StaticResource Muted}" Margin="0,6,0,0" />
                 </StackPanel>
             </Border>

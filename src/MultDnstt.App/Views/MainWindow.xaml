@@ -48,6 +48,8 @@
                                  IsChecked="{Binding CurrentPage, Converter={StaticResource EqualsConv}, ConverterParameter=profiles, Mode=TwoWay}" />
                     <RadioButton Style="{StaticResource NavButton}" GroupName="Nav" Content="Resolvers"
                                  IsChecked="{Binding CurrentPage, Converter={StaticResource EqualsConv}, ConverterParameter=resolvers, Mode=TwoWay}" />
+                    <RadioButton Style="{StaticResource NavButton}" GroupName="Nav" Content="Share"
+                                 IsChecked="{Binding CurrentPage, Converter={StaticResource EqualsConv}, ConverterParameter=share, Mode=TwoWay}" />
                     <RadioButton Style="{StaticResource NavButton}" GroupName="Nav" Content="More"
                                  IsChecked="{Binding CurrentPage, Converter={StaticResource EqualsConv}, ConverterParameter=more, Mode=TwoWay}" />
 
@@ -84,11 +86,29 @@
         <Grid Grid.Column="1">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
+            <!-- Not elevated banner -->
+            <Border Grid.Row="0" Margin="26,14,24,0" Padding="12,9" CornerRadius="10"
+                    Background="{DynamicResource WarnBgBrush}" BorderBrush="{DynamicResource WarningBrush}" BorderThickness="1"
+                    Visibility="{Binding IsNotElevated, Converter={StaticResource BoolVis}}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Foreground="{DynamicResource WarnFgBrush}" FontSize="12.5" VerticalAlignment="Center"
+                               Text="Running without administrator rights. TUN mode and Join link mode need elevation." />
+                    <Button Grid.Column="1" Content="Restart as administrator" Click="RestartAdmin_Click"
+                            Style="{StaticResource OutlineButton}" Foreground="{DynamicResource WarnFgBrush}"
+                            BorderBrush="{DynamicResource WarnFgBrush}" Padding="12,6" Margin="12,0,0,0" />
+                </Grid>
+            </Border>
+
             <!-- Top bar -->
-            <Grid Grid.Row="0" Margin="26,18,24,6">
+            <Grid Grid.Row="1" Margin="26,18,24,6">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="←  Back" Style="{StaticResource TextButton}" Click="Back_Click" Margin="0,0,10,0"
                             Visibility="{Binding IsTopLevelPage, Converter={StaticResource BoolVis}, ConverterParameter=invert}" />
@@ -100,11 +120,12 @@
             </Grid>
 
             <!-- Pages -->
-            <Grid Grid.Row="1">
+            <Grid Grid.Row="2">
                 <views:DashboardView Visibility="{Binding CurrentPage, Converter={StaticResource EqualsVis}, ConverterParameter=dashboard}" />
                 <views:TunnelsView Visibility="{Binding CurrentPage, Converter={StaticResource EqualsVis}, ConverterParameter=tunnels}" />
                 <views:ProfilesView Visibility="{Binding CurrentPage, Converter={StaticResource EqualsVis}, ConverterParameter=profiles}" />
                 <views:ResolversView Visibility="{Binding CurrentPage, Converter={StaticResource EqualsVis}, ConverterParameter=resolvers}" />
+                <views:ShareView Visibility="{Binding CurrentPage, Converter={StaticResource EqualsVis}, ConverterParameter=share}" />
                 <views:MoreView Visibility="{Binding CurrentPage, Converter={StaticResource EqualsVis}, ConverterParameter=more}" />
                 <views:DiagnosticsView Visibility="{Binding CurrentPage, Converter={StaticResource EqualsVis}, ConverterParameter=diagnostics}" />
                 <views:SettingsView Visibility="{Binding CurrentPage, Converter={StaticResource EqualsVis}, ConverterParameter=settings}" />
@@ -112,7 +133,7 @@
             </Grid>
 
             <!-- Toast -->
-            <Border x:Name="ToastBorder" Grid.Row="0" Grid.RowSpan="2" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+            <Border x:Name="ToastBorder" Grid.Row="0" Grid.RowSpan="3" VerticalAlignment="Bottom" HorizontalAlignment="Center"
                     Margin="0,0,0,22" Padding="16,10" CornerRadius="10" Background="{DynamicResource ToastBrush}"
                     Visibility="Collapsed" IsHitTestVisible="False">
                 <TextBlock x:Name="ToastText" Foreground="{DynamicResource BgBrush}" FontWeight="SemiBold" TextWrapping="NoWrap" />

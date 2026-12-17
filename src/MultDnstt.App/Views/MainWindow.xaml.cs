@@ -71,6 +71,19 @@ public partial class MainWindow : Window
         _vm.Navigate("logs");
     }
 
+    private void RestartAdmin_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            WindowsElevation.StartElevated(autoConnect: _vm.IsVpnActive);
+            QuitFromTray();
+        }
+        catch (Exception ex)
+        {
+            _vm.ShowMessage("Could not restart as administrator: " + ex.Message);
+        }
+    }
+
     public void RestoreFromTray()
     {
         Show();

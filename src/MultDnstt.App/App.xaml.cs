@@ -20,6 +20,7 @@ public partial class App : Application
     private MainViewModel? _vm;
     private TrayService? _tray;
     private MainWindow? _window;
+    private TrayMiniWindow? _miniWindow;
     private bool _autoConnect;
     private bool _startMinimized;
 
@@ -33,7 +34,7 @@ public partial class App : Application
         if (!createdNew)
         {
             var acquired = false;
-            try { acquired = _instanceMutex.WaitOne(6000); } catch (AbandonedMutexException) { acquired = true; }
+            try { acquired = _instanceMutex.WaitOne(15000); } catch (AbandonedMutexException) { acquired = true; }
             if (!acquired)
             {
                 MessageBox.Show("multdnstt is already running.", "multdnstt", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -92,6 +93,8 @@ public partial class App : Application
 
         _window = new MainWindow(vm, tray);
         MainWindow = _window;
+        var miniWindow = new TrayMiniWindow(vm);
+        _miniWindow = miniWindow;
         _window.Loaded += async (_, _) =>
         {
             if (_autoConnect)
@@ -108,6 +111,7 @@ public partial class App : Application
             Dispatcher.BeginInvoke(UpdateTray);
         };
         tray.ShowRequested += () => _window.RestoreFromTray();
+        tray.MiniRequested += () => miniWindow.ShowNearTray();
         tray.ToggleRequested += async () => await vm.ToggleVpnAsync();
         tray.ReconnectRequested += async () => await vm.ReconnectAsync();
         tray.QuitRequested += () => _window.QuitFromTray();
@@ -132,7 +136,10 @@ public partial class App : Application
     {
         if (_tray == null || _vm == null) return;
         var title = $"{_vm.SidebarStatusTitle} — {_vm.SidebarStatusDetail}";
-        _tray.Update(_vm.SidebarStatusTitle, $"multdnstt — {title}", _vm.IsVpnActive, _vm.IsVpnActive || _vm.Vpn.Phase == VpnPhase.Error);
+        var tooltip = _vm.IsVpnConnected
+            ? $"multdnstt — {_vm.VpnStatusTitle} · {_vm.SpeedReadoutText}"
+            : $"multdnstt — {title}";
+        _tray.Update(_vm.SidebarStatusTitle, tooltip, _vm.IsVpnActive, _vm.IsVpnActive || _vm.Vpn.Phase == VpnPhase.Error);
     }
 
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
@@ -166,6 +173,7 @@ public partial class App : Application
             try { HotshareService.RemoveFirewallRule(_logs ?? new LogStore()); } catch { /* ignore */ }
             _vm?.Dispose();
             _telemetry?.Dispose();
+            try { _miniWindow?.Close(); } catch { /* ignore */ }
             _tray?.Dispose();
             _engine?.Dispose();
         }

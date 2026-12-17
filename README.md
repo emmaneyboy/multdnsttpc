@@ -326,7 +326,7 @@ Results and remaining manual validation items are tracked in
 
 ## Security notes
 
-- The application requests administrator rights at launch (`requireAdministrator`).
+- The application starts without elevation and offers a **Restart as administrator** banner; elevation is required for TUN and Join link modes.
 - By default SOCKS5 (`10808`), HTTP proxy (`10809`) and UDP gateway (`7300`)
   bind `127.0.0.1` only. Enabling Hotshare binds SOCKS5/HTTP to the LAN
   (`0.0.0.0`) while connected; the UDP gateway stays loopback-only. Use the

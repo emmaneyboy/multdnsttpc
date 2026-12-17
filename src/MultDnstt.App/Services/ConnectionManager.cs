@@ -635,4 +635,20 @@ public static class WindowsElevation
             return false;
         }
     }
+
+    /// <summary>Relaunches the app through UAC; optionally auto-connects once elevated.</summary>
+    public static void StartElevated(bool autoConnect)
+    {
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe))
+            throw new InvalidOperationException("Could not determine the multdnstt executable path");
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = exe,
+            UseShellExecute = true,
+            Verb = "runas",
+        };
+        if (autoConnect) psi.Arguments = "--autoconnect";
+        System.Diagnostics.Process.Start(psi);
+    }
 }

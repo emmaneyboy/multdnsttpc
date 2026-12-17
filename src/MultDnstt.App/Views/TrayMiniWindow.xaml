@@ -1,0 +1,40 @@
+<Window x:Class="MultDnstt.Views.TrayMiniWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="multdnstt"
+        Icon="/Assets/app.ico"
+        Width="320" SizeToContent="Height" ResizeMode="NoResize"
+        ShowInTaskbar="False" Topmost="True"
+        WindowStartupLocation="Manual"
+        Background="{DynamicResource BgBrush}"
+        Foreground="{DynamicResource TextBrush}"
+        FontFamily="Segoe UI Variable Text, Segoe UI"
+        Deactivated="Window_Deactivated">
+    <Border Padding="16" Background="{DynamicResource BgBrush}">
+        <StackPanel>
+            <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse Width="10" Height="10" VerticalAlignment="Center"
+                             Fill="{Binding SidebarStatusKind, Converter={StaticResource KindBrush}, ConverterParameter=fg}" />
+                    <TextBlock Text="{Binding VpnStatusTitle}" FontSize="16" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Text="{Binding ModeLabel}" Style="{StaticResource Caption}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+            </Grid>
+
+            <TextBlock Text="{Binding VpnStatusSubtitle}" Style="{StaticResource Muted}" Margin="0,5,0,0"
+                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+
+            <Border Style="{StaticResource Divider}" Margin="0,10,0,8" />
+
+            <TextBlock Text="{Binding SpeedReadoutText}" FontSize="15" FontWeight="SemiBold" TextWrapping="NoWrap" />
+            <TextBlock Text="{Binding TrafficTotalsText}" Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="NoWrap" />
+
+            <UniformGrid Columns="2" Margin="0,12,0,0">
+                <Button Content="{Binding ConnectButtonText}" Click="Connect_Click" Style="{StaticResource PrimaryButton}" Margin="0,0,5,0" />
+                <Button Content="Open app" Click="Open_Click" Style="{StaticResource OutlineButton}" Margin="5,0,0,0" />
+            </UniformGrid>
+            <Button Content="Reconnect" Click="Reconnect_Click" Style="{StaticResource OutlineButton}" Margin="0,8,0,0"
+                    IsEnabled="{Binding IsVpnActive}" />
+        </StackPanel>
+    </Border>
+</Window>

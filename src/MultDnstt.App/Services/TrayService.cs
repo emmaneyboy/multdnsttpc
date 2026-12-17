@@ -21,6 +21,7 @@ public sealed class TrayService : IDisposable
     private Icon? _ownedIcon;
 
     public event Action? ShowRequested;
+    public event Action? MiniRequested;
     public event Action? ToggleRequested;
     public event Action? ReconnectRequested;
     public event Action? QuitRequested;
@@ -30,9 +31,11 @@ public sealed class TrayService : IDisposable
         _toggleItem = new Forms.ToolStripMenuItem("Connect", null, (_, _) => ToggleRequested?.Invoke());
         _reconnectItem = new Forms.ToolStripMenuItem("Reconnect", null, (_, _) => ReconnectRequested?.Invoke());
         var openItem = new Forms.ToolStripMenuItem("Open multdnstt", null, (_, _) => ShowRequested?.Invoke());
+        var miniItem = new Forms.ToolStripMenuItem("Mini window", null, (_, _) => MiniRequested?.Invoke());
         var quitItem = new Forms.ToolStripMenuItem("Quit", null, (_, _) => QuitRequested?.Invoke());
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add(openItem);
+        menu.Items.Add(miniItem);
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(_toggleItem);
         menu.Items.Add(_reconnectItem);
@@ -47,7 +50,12 @@ public sealed class TrayService : IDisposable
             Visible = true,
             ContextMenuStrip = menu,
         };
-        _icon.DoubleClick += (_, _) => ShowRequested?.Invoke();
+        _icon.MouseClick += (_, e) =>
+        {
+            if (e.Button != Forms.MouseButtons.Left) return;
+            if (e.Clicks >= 2) ShowRequested?.Invoke();
+            else MiniRequested?.Invoke();
+        };
     }
 
     public void Update(string status, string tooltip, bool active, bool canReconnect)

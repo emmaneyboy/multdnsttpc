@@ -173,7 +173,12 @@ public sealed class AppState
     public List<CloneSpec> Clones { get; set; } = new();
     public AppSettings Settings { get; set; } = new();
     public string? ActiveProfileId { get; set; }
+    /// <summary>Recently used socks5:// join links, newest first.</summary>
+    public List<string> RecentLinks { get; set; } = new();
 }
+
+/// <summary>One live throughput point used by the Overview graph and tray.</summary>
+public sealed record ThroughputSample(long TimestampMs, double TxBps, double RxBps);
 
 /// <summary>Profile-only export payload (no clones, resolvers or settings).</summary>
 public sealed class ProfileExport

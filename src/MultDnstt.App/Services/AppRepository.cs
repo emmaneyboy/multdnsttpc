@@ -42,6 +42,7 @@ public sealed class AppRepository
         state.Profiles ??= new();
         state.Clones ??= new();
         state.Settings ??= new AppSettings();
+        state.RecentLinks ??= new();
         State = state;
     }
 

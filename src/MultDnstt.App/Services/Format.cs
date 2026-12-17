@@ -54,8 +54,8 @@ public static class Fmt
     {
         "healthy" => "Healthy",
         "degraded" => "Degraded",
-        "reconnecting" => "Reconnecting",
-        "quarantined" => "Quarantined",
+        "reconnecting" => "Connecting",
+        "quarantined" => "Error",
         "connecting" => "Connecting",
         "disabled" => "Disabled",
         "stopped" => "Stopped",

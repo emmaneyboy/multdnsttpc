@@ -52,7 +52,7 @@
                     </WrapPanel>
                     <TextBlock Text="{Binding SettingsVm.TrafficModeDescription}" Style="{StaticResource Muted}" Margin="0,0,0,8" />
                     <TextBlock Text="{Binding ElevationHint}" Style="{StaticResource Caption}" />
-                    <TextBlock Text="multdnstt requests administrator rights at launch, so TUN mode is available immediately. TCP traffic works without the UDP gateway; DNS resolution and UDP traffic in TUN mode require it." Style="{StaticResource Caption}" Margin="0,4,0,0" />
+                    <TextBlock Text="multdnstt starts without elevation so it opens quickly; use Restart as administrator in the banner to enable TUN and Join link mode. TCP traffic works without the UDP gateway; DNS resolution and UDP traffic in TUN mode require it." Style="{StaticResource Caption}" Margin="0,4,0,0" />
                 </StackPanel>
             </Border>
 
@@ -294,37 +294,6 @@
                     <controls:SwitchRow Title="Manage Windows system proxy" Subtitle="System-proxy mode only: point the WinINET system proxy at the local HTTP bridge while connected and restore the previous settings on disconnect/exit."
                                         IsChecked="{Binding SettingsVm.ManageSystemProxy, Mode=TwoWay}" />
                     <TextBlock Text="Apply with the buttons in the Tunnel / Transport cards above (draft changes are saved together)." Style="{StaticResource Caption}" />
-                </StackPanel>
-            </Border>
-
-            <!-- ============ Hotshare ============ -->
-            <Border Style="{StaticResource CardSpacing}">
-                <StackPanel>
-                    <TextBlock Text="Hotshare (LAN proxy sharing)" Style="{StaticResource CardTitle}" />
-                    <TextBlock Text="Optionally expose the local SOCKS5 and HTTP proxy to other devices on the same Wi-Fi/LAN while the tunnel is running. Off keeps both listeners on 127.0.0.1 only." Style="{StaticResource Caption}" Margin="0,2,0,10" />
-                    <controls:SwitchRow Title="Enable Hotshare" Subtitle="Toggle also available on Overview. Applies live via updateConfig; listen changes rebind listeners without recycling healthy tunnels."
-                                        IsChecked="{Binding HotshareEnabled, Mode=TwoWay}" />
-                    <Border Style="{StaticResource DividerLine}" Margin="0,8,0,10" />
-                    <TextBlock Text="{Binding HotshareStatusText}" Style="{StaticResource Muted}" Margin="0,0,0,10" />
-                    <controls:SwitchRow Title="Require username and password" Subtitle="SOCKS5 (RFC 1929) and HTTP proxy (Basic) authentication while Hotshare is enabled. Not enforced on loopback when Hotshare is off."
-                                        IsChecked="{Binding SettingsVm.HotshareAuthEnabled, Mode=TwoWay}" />
-                    <Grid Margin="0,8,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="10" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0">
-                            <TextBlock Text="Username" Style="{StaticResource FieldLabel}" />
-                            <TextBox Text="{Binding SettingsVm.HotshareUsername, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" IsEnabled="{Binding SettingsVm.HotshareAuthEnabled}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2">
-                            <TextBlock Text="Password / token" Style="{StaticResource FieldLabel}" />
-                            <TextBox Text="{Binding SettingsVm.HotsharePassword, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" IsEnabled="{Binding SettingsVm.HotshareAuthEnabled}" />
-                        </StackPanel>
-                    </Grid>
-                    <Button Content="Apply Hotshare auth" Click="ApplyHotshare_Click" Style="{StaticResource PrimaryButton}" IsEnabled="{Binding SettingsVm.HotshareDirty}" HorizontalAlignment="Left" />
-                    <TextBlock Text="The local UDP gateway bridge (7300) is never exposed on the LAN. Credentials are stored in state.json and included (URI-escaped) in the share URLs and QR codes." Style="{StaticResource Helper}" />
                 </StackPanel>
             </Border>
 

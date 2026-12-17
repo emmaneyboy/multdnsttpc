@@ -4,9 +4,9 @@
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
-        <!-- multdnstt always runs with administrator privileges so that the
-             Wintun adapter and routes can be created directly in TUN mode. -->
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
+        <!-- Start without elevation so the app opens quickly; TUN/link mode and
+             other admin actions show a banner with "Restart as administrator". -->
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </trustInfo>

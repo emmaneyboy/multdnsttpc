@@ -1,0 +1,125 @@
+<UserControl x:Class="MultDnstt.Views.ShareView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:MultDnstt.Controls">
+    <UserControl.Resources>
+        <Style x:Key="FieldLabel" TargetType="TextBlock" BasedOn="{StaticResource LabelText}">
+            <Setter Property="Margin" Value="0,0,0,5" />
+        </Style>
+        <Style x:Key="FieldBox" TargetType="TextBox" BasedOn="{StaticResource InputBox}">
+            <Setter Property="Margin" Value="0,0,0,10" />
+        </Style>
+        <Style x:Key="CardSpacing" TargetType="Border" BasedOn="{StaticResource Card}">
+            <Setter Property="Margin" Value="0,0,0,14" />
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,6,18,0">
+        <StackPanel MaxWidth="1040">
+            <Border Style="{StaticResource CardSpacing}">
+                <StackPanel>
+                    <Grid>
+                        <StackPanel>
+                            <TextBlock Text="Share this tunnel" Style="{StaticResource CardTitle}" />
+                            <TextBlock Text="Let other devices use this PC's tunnel over Wi-Fi or LAN through SOCKS5 or HTTP." Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <CheckBox Style="{StaticResource SwitchCheckBox}" IsChecked="{Binding HotshareEnabled, Mode=TwoWay}"
+                                  HorizontalAlignment="Right" VerticalAlignment="Top" ToolTip="Toggle LAN sharing" />
+                    </Grid>
+                    <TextBlock Text="{Binding HotshareStatusText}" Style="{StaticResource Muted}" Margin="0,10,0,0" />
+                    <TextBlock Text="{Binding HotshareLanListDisplay}" Style="{StaticResource Caption}" Margin="0,4,0,0" />
+                    <TextBlock Text="{Binding HotshareBandwidthWarning}" Style="{StaticResource Caption}" Margin="0,8,0,0" />
+                </StackPanel>
+            </Border>
+
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.05*" />
+                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- QR card -->
+                <Border Grid.Column="0" Style="{StaticResource Card}" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="Share QR" Style="{StaticResource CardTitle}" />
+                        <TextBlock Text="Pick the protocol you want the other device to use." Style="{StaticResource Caption}" Margin="0,2,0,10" />
+
+                        <WrapPanel Margin="0,0,0,4">
+                            <RadioButton Content="SOCKS5" GroupName="ShareQr" Style="{StaticResource ChipRadio}"
+                                         IsChecked="{Binding HotshareQrTarget, Converter={StaticResource EqualsConv}, ConverterParameter=socks, Mode=TwoWay}" />
+                            <RadioButton Content="HTTP" GroupName="ShareQr" Style="{StaticResource ChipRadio}"
+                                         IsChecked="{Binding HotshareQrTarget, Converter={StaticResource EqualsConv}, ConverterParameter=http, Mode=TwoWay}" />
+                        </WrapPanel>
+
+                        <TextBlock Text="{Binding HotshareQrCaption}" Style="{StaticResource Muted}" Margin="0,4,0,8" />
+
+                        <Border Background="White" Padding="12" CornerRadius="12" HorizontalAlignment="Center"
+                                Visibility="{Binding HasHotshareQr, Converter={StaticResource BoolVis}}">
+                            <Image Source="{Binding HotshareQrImage}" Width="280" Height="280" Stretch="Uniform"
+                                   SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="HighQuality" />
+                        </Border>
+
+                        <TextBlock Text="Connect the tunnel and turn on sharing to show the QR code."
+                                   Style="{StaticResource Muted}" Margin="0,8,0,0"
+                                   Visibility="{Binding HasHotshareQr, Converter={StaticResource BoolVis}, ConverterParameter=invert}" />
+
+                        <TextBlock Text="{Binding HotshareQrUrlText}" Style="{StaticResource Mono}" FontSize="11.5" Margin="0,10,0,0"
+                                   Visibility="{Binding HasHotshareQr, Converter={StaticResource BoolVis}}" />
+                        <Button Content="Copy selected URL" Click="CopySelected_Click" Style="{StaticResource OutlineButton}"
+                                HorizontalAlignment="Left" Margin="0,8,0,0"
+                                Visibility="{Binding HasHotshareQr, Converter={StaticResource BoolVis}}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- URLs + auth -->
+                <StackPanel Grid.Column="2">
+                    <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="Share URLs" Style="{StaticResource CardTitle}" Margin="0,0,0,10" />
+                            <TextBlock Text="SOCKS5 URL" Style="{StaticResource FieldLabel}" />
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Text="{Binding HotshareSocksUrl, Mode=OneWay}" IsReadOnly="True"
+                                         Style="{StaticResource InputBox}" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" />
+                                <Button Grid.Column="1" Content="Copy" Click="CopySocks_Click" Style="{StaticResource TextButton}" Margin="4,0,0,0" />
+                            </Grid>
+                            <TextBlock Text="HTTP proxy URL" Style="{StaticResource FieldLabel}" />
+                            <Grid Margin="0,0,0,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Text="{Binding HotshareHttpUrl, Mode=OneWay}" IsReadOnly="True"
+                                         Style="{StaticResource InputBox}" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" />
+                                <Button Grid.Column="1" Content="Copy" Click="CopyHttp_Click" Style="{StaticResource TextButton}" Margin="4,0,0,0" />
+                            </Grid>
+                            <TextBlock Text="SOCKS5 supports TCP and UDP; HTTP handles HTTP/HTTPS CONNECT TCP traffic only. The UDP gateway bridge is never exposed." Style="{StaticResource Caption}" Margin="0,6,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="Authentication" Style="{StaticResource CardTitle}" Margin="0,0,0,8" />
+                            <TextBlock Text="{Binding HotshareAuthSummary}" Style="{StaticResource Muted}" Margin="0,0,0,8" />
+                            <controls:SwitchRow Title="Require username and password" Subtitle="SOCKS5 (RFC 1929) and HTTP Basic while sharing."
+                                                IsChecked="{Binding SettingsVm.HotshareAuthEnabled, Mode=TwoWay}" />
+                            <TextBlock Text="Username" Style="{StaticResource FieldLabel}" Margin="0,10,0,5" />
+                            <TextBox Text="{Binding SettingsVm.HotshareUsername, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" IsEnabled="{Binding SettingsVm.HotshareAuthEnabled}" />
+                            <TextBlock Text="Password / token" Style="{StaticResource FieldLabel}" />
+                            <TextBox Text="{Binding SettingsVm.HotsharePassword, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FieldBox}" IsEnabled="{Binding SettingsVm.HotshareAuthEnabled}" />
+                            <Button Content="Apply Hotshare auth" Click="ApplyHotshare_Click" Style="{StaticResource PrimaryButton}"
+                                    IsEnabled="{Binding SettingsVm.HotshareDirty}" HorizontalAlignment="Left" />
+                            <TextBlock Text="Credentials are stored in state.json and included (URI-escaped) in the share URLs and QR codes." Style="{StaticResource Caption}" Margin="0,10,0,0" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+
+            <TextBlock Text=" " Style="{StaticResource Caption}" Margin="0,0,0,10" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

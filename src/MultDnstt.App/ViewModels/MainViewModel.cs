@@ -47,6 +47,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private bool _hotshareQrQueued;
     private bool _toggling;
     private bool _disposed;
+    private string _overviewMode = "tunnel";
+    private string _firstRunTestResult = "";
+    private readonly List<ThroughputSample> _throughputSamples = new();
 
     public AppRepository Repository => _repo;
     public EngineProcess Engine => _engine;
@@ -102,9 +105,21 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         {
             if (_disposed) return;
             _telemetryData = telemetry;
+            RecordThroughput(telemetry);
             RefreshHotshareQrIfNeeded();
             RaiseAll();
         });
+    }
+
+    private void RecordThroughput(Telemetry telemetry)
+    {
+        var usingTun = telemetry.TunRunning;
+        var tx = usingTun ? telemetry.TunTxBps : telemetry.Engine.TxBps;
+        var rx = usingTun ? telemetry.TunRxBps : telemetry.Engine.RxBps;
+        var stamp = telemetry.UpdatedAt > 0 ? telemetry.UpdatedAt : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        _throughputSamples.Add(new ThroughputSample(stamp, tx, rx));
+        if (_throughputSamples.Count > 90)
+            _throughputSamples.RemoveRange(0, _throughputSamples.Count - 90);
     }
 
     private void OnLogsChanged()
@@ -156,6 +171,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 TunRunning = snap.Running,
                 UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             };
+            RecordThroughput(_telemetryData);
             RefreshHotshareQrIfNeeded();
             RaiseAll();
         }
@@ -183,14 +199,33 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         "tunnels" => "Tunnels",
         "profiles" => "Profiles",
         "resolvers" => "Resolvers",
+        "share" => "Share",
         "more" => "More",
         "diagnostics" => "Diagnostics",
         "settings" => "Settings",
         "logs" => "Live logs",
         _ => "Overview",
     };
-    public bool IsTopLevelPage => _currentPage is "dashboard" or "tunnels" or "profiles" or "resolvers" or "more";
+    public bool IsTopLevelPage => _currentPage is "dashboard" or "tunnels" or "profiles" or "resolvers" or "share" or "more";
     public bool ShowLogsAction => _currentPage is "dashboard" or "more";
+
+    /// <summary>Overview workspace mode: tunnel (dnstt), join (shared link) or share (Hotshare).</summary>
+    public string OverviewMode
+    {
+        get => _overviewMode;
+        set
+        {
+            var normalized = value?.ToLowerInvariant() ?? "tunnel";
+            if (normalized is not ("tunnel" or "join" or "share")) normalized = "tunnel";
+            if (_overviewMode == normalized) return;
+            _overviewMode = normalized;
+            RaiseAll();
+        }
+    }
+    public bool IsTunnelMode => _overviewMode == "tunnel";
+    public bool IsJoinMode => _overviewMode == "join";
+    public bool IsShareMode => _overviewMode == "share";
+    public bool ShowTunnelFirstRun => ShowFirstRun && IsTunnelMode;
 
     public void Navigate(string page)
     {
@@ -318,6 +353,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             }
             var launch = _conn.PrepareLinkLaunch(_repo.State, link, ShowMessage);
             if (launch == null) return;
+            await RecordRecentLinkAsync(link);
             if (!_conn.IsElevated)
             {
                 _conn.SetError("Link mode uses the TUN adapter and needs administrator rights. Restart multdnstt as administrator.");
@@ -354,6 +390,40 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _logs.Local("info", "engine", "traffic counters reset");
         ShowMessage("Traffic counters reset");
         await RefreshTelemetryNowAsync();
+    }
+
+    public IReadOnlyList<string> RecentLinks => State.RecentLinks;
+    public bool HasRecentLinks => State.RecentLinks.Count > 0;
+
+    private async Task RecordRecentLinkAsync(string raw)
+    {
+        var link = (raw ?? "").Trim();
+        if (link.Length == 0) return;
+        await PersistAsync(s =>
+        {
+            s.RecentLinks ??= new List<string>();
+            s.RecentLinks.RemoveAll(l => string.Equals(l, link, StringComparison.Ordinal));
+            s.RecentLinks.Insert(0, link);
+            if (s.RecentLinks.Count > 8) s.RecentLinks.RemoveRange(8, s.RecentLinks.Count - 8);
+        });
+    }
+
+    public async Task RemoveRecentLinkAsync(string link)
+    {
+        await PersistAsync(s =>
+        {
+            s.RecentLinks ??= new List<string>();
+            s.RecentLinks.RemoveAll(l => string.Equals(l, link, StringComparison.Ordinal));
+        });
+    }
+
+    public async Task ClearRecentLinksAsync()
+    {
+        await PersistAsync(s =>
+        {
+            s.RecentLinks ??= new List<string>();
+            s.RecentLinks.Clear();
+        });
     }
 
     public async Task RecoverCloneAsync(string id)
@@ -671,6 +741,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public async Task SaveProfileAsync(Profile profile)
     {
+        _firstRunTestResult = "";
         await PersistAsync(s =>
         {
             var idx = s.Profiles.FindIndex(p => p.Id == profile.Id);
@@ -678,6 +749,56 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             else s.Profiles.Add(profile);
             s.ActiveProfileId ??= profile.Id;
         });
+    }
+
+    private static string? ProfileProblem(AppState state, Profile profile)
+    {
+        if (string.IsNullOrWhiteSpace(profile.Domain)) return "dnstt domain is missing";
+        var key = (profile.PublicKey ?? "").Trim().ToLowerInvariant();
+        if (key.StartsWith("0x", StringComparison.Ordinal)) key = key[2..];
+        if (key.Length != 64 || !key.All(Uri.IsHexDigit)) return "public key must be 64 hex characters";
+        if (string.IsNullOrWhiteSpace(profile.SshHost)) return "SSH host is missing";
+        if (string.IsNullOrWhiteSpace(profile.SshUser)) return "SSH user is missing";
+        if (string.IsNullOrWhiteSpace(profile.SshPassword) && string.IsNullOrWhiteSpace(profile.SshPrivateKey))
+            return "SSH password or private key is missing";
+        var enabled = state.Resolvers.Where(r => r.Enabled).Select(r => r.Id).ToHashSet();
+        var pool = profile.ResolverIds.Count > 0
+            ? profile.ResolverIds.Where(enabled.Contains).ToList()
+            : enabled.ToList();
+        if (pool.Count == 0) return "no enabled resolver is available";
+        return null;
+    }
+
+    public string FirstRunTestResult => _firstRunTestResult;
+    public bool HasFirstRunTestResult => !string.IsNullOrWhiteSpace(_firstRunTestResult);
+    public bool ShowFirstRun => State.Profiles.Count == 0 || State.Clones.Count == 0;
+
+    /// <summary>First-run "Test profile" step: validates fields and adds a first tunnel if needed.</summary>
+    public async Task<string> TestActiveProfileAsync()
+    {
+        var profile = State.Profiles.FirstOrDefault(p => p.Id == State.ActiveProfileId) ?? State.Profiles.FirstOrDefault();
+        if (profile == null)
+        {
+            _firstRunTestResult = "Test failed: create a profile first";
+            RaiseAll();
+            return _firstRunTestResult;
+        }
+        var problem = ProfileProblem(State, profile);
+        if (problem != null)
+        {
+            _firstRunTestResult = "Test failed: " + problem;
+            RaiseAll();
+            return _firstRunTestResult;
+        }
+        var hadTunnel = State.Clones.Any(c => c.ProfileId == profile.Id);
+        await SetActiveProfileAsync(profile.Id);
+        if (!hadTunnel) await AddClonesAsync(profile.Id, 1);
+        _firstRunTestResult = hadTunnel
+            ? "Profile test passed — tunnels are ready"
+            : "Profile test passed — first tunnel added";
+        RaiseAll();
+        ShowMessage(_firstRunTestResult);
+        return _firstRunTestResult;
     }
 
     public async Task DeleteProfileAsync(string id)
@@ -1256,9 +1377,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public static string StateKind(string state) => state switch
     {
         "healthy" => "healthy",
-        "degraded" or "connecting" or "reconnecting" => "warn",
+        "degraded" => "warn",
+        "connecting" or "reconnecting" => "info",
         "quarantined" or "error" => "error",
-        "stopped" => "info",
+        "stopped" => "neutral",
         _ => "neutral",
     };
 
@@ -1384,8 +1506,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 else
                 {
                     stateWire = "stopped";
-                    stateLabel = Vpn.Phase == VpnPhase.Connected ? "Starting" : "Idle";
-                    stateKind = Vpn.Phase == VpnPhase.Connected ? "warn" : "neutral";
+                    stateLabel = Vpn.Phase == VpnPhase.Connected ? "Connecting" : "Stopped";
+                    stateKind = Vpn.Phase == VpnPhase.Connected ? "info" : "neutral";
                 }
 
                 var running = snap != null && snap.State is "healthy" or "degraded";
@@ -1458,14 +1580,32 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool HasNoProfiles => State.Profiles.Count == 0;
     public bool HasClones => State.Clones.Count > 0;
     public bool HasNoClones => State.Clones.Count == 0;
+    public bool HasEnabledClones => State.Clones.Any(c => c.Enabled);
+    public bool IsNotElevated => !_conn.IsElevated;
     public string ConnectButtonText => IsVpnActive ? "Disconnect" : "Connect";
     public string SidebarConnectText => IsVpnActive ? "Disconnect" : "Connect";
 
+    private bool IsDegradedConnection
+    {
+        get
+        {
+            if (Vpn.Phase != VpnPhase.Connected) return false;
+            var engine = _telemetryData.Engine;
+            if (!engine.Running) return false;
+            var enabled = engine.Clones.Count(c => c.Enabled);
+            return enabled > 0 && engine.Healthy < enabled;
+        }
+    }
+
+    private int EnabledTunnelCount => _telemetryData.Engine.Running
+        ? _telemetryData.Engine.Clones.Count(c => c.Enabled)
+        : State.Clones.Count(c => c.Enabled);
+
     public string VpnStatusTitle => Vpn.Phase switch
     {
-        VpnPhase.Connected => "Connected",
+        VpnPhase.Connected => IsDegradedConnection ? "Degraded" : "Connected",
         VpnPhase.Connecting => "Connecting…",
-        VpnPhase.Error => "Connection error",
+        VpnPhase.Error => "Error",
         _ => "Disconnected",
     };
 
@@ -1479,6 +1619,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                     var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     if (_conn.ActiveRemote is { } link)
                         return $"Via shared link {link.Host}:{link.Port} · up for {Fmt.Duration(now - Vpn.Since)}";
+                    if (IsDegradedConnection)
+                        return $"{_telemetryData.Engine.Healthy} of {EnabledTunnelCount} healthy · up for {Fmt.Duration(now - Vpn.Since)}";
                     return $"Session active for {Fmt.Duration(now - Vpn.Since)} · {Vpn.CloneCount} tunnel{(Vpn.CloneCount == 1 ? "" : "s")}";
                 case VpnPhase.Connecting:
                     if (_conn.ActiveRemote != null) return "Connecting to the shared link…";
@@ -1495,15 +1637,19 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public string SidebarStatusTitle => VpnStatusTitle;
     public string SidebarStatusDetail => Vpn.Phase switch
     {
-        VpnPhase.Connected => _conn.ActiveRemote != null ? "Shared link" : $"↑ {TxRateText}  ↓ {RxRateText}",
+        VpnPhase.Connected => _conn.ActiveRemote != null
+            ? "Shared link"
+            : IsDegradedConnection
+                ? $"{_telemetryData.Engine.Healthy} of {EnabledTunnelCount} healthy"
+                : $"↑ {TxRateText}  ↓ {RxRateText}",
         VpnPhase.Connecting => "Establishing tunnel…",
-        VpnPhase.Error => "Connection error",
+        VpnPhase.Error => "Error",
         _ => Options.TrafficMode(Settings.TrafficMode).Label,
     };
     public string SidebarStatusKind => Vpn.Phase switch
     {
-        VpnPhase.Connected => "healthy",
-        VpnPhase.Connecting => "warn",
+        VpnPhase.Connected => IsDegradedConnection ? "warn" : "healthy",
+        VpnPhase.Connecting => "info",
         VpnPhase.Error => "error",
         _ => "neutral",
     };
@@ -1522,13 +1668,17 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public double RxBps => UsingTunnelCounters ? Telemetry.TunRxBps : _telemetryData.Engine.RxBps;
     public long TxBytes => UsingTunnelCounters ? Telemetry.TunTxBytes : _telemetryData.Engine.TotalTxBytes;
     public long RxBytes => UsingTunnelCounters ? Telemetry.TunRxBytes : _telemetryData.Engine.TotalRxBytes;
+    public IReadOnlyList<ThroughputSample> ThroughputHistory => _throughputSamples;
 
     public string TxRateText => Fmt.Rate(TxBps);
     public string RxRateText => Fmt.Rate(RxBps);
     public string TotalRateText => Fmt.Rate(TxBps + RxBps);
+    public string SpeedReadoutText => $"↑ {TxRateText}   ↓ {RxRateText}";
+    public string TraySpeedText => SpeedReadoutText;
     public string TxBytesText => Fmt.Bytes(TxBytes);
     public string RxBytesText => Fmt.Bytes(RxBytes);
     public string TotalBytesText => Fmt.Bytes(TxBytes + RxBytes);
+    public string TrafficTotalsText => $"Total {TotalBytesText} · {Fmt.Count(_telemetryData.Engine.TotalConns)} connection{(_telemetryData.Engine.TotalConns == 1 ? "" : "s")}";
     public string TotalConnsSub => $"{Fmt.Count(_telemetryData.Engine.TotalConns)} total";
     public string ActiveClonesText => _telemetryData.Engine.Active.ToString();
     public string HealthyClonesSub => $"{_telemetryData.Engine.Healthy} healthy";
@@ -1562,7 +1712,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public string ProxyHint => Settings.TrafficMode == "tun"
         ? $"TUN mode routes all system IPv4 traffic through the Wintun adapter. DNS and UDP use the UDP gateway; adapter {TunAdapterText}."
         : $"System proxy {(Vpn.Phase == VpnPhase.Connected && Settings.ManageSystemProxy ? "is active" : "is not applied")}. Applications that honour the Windows proxy use HTTP {HttpEndpoint}; SOCKS5 is available at {SocksEndpoint}.";
-    public string ElevationHint => _conn.IsElevated ? "Administrator (requested at launch)" : "Not elevated — restart as administrator";
+    public string ElevationHint => _conn.IsElevated ? "Administrator" : "Not elevated — use Restart as administrator";
     public string TunAdapterText => string.IsNullOrWhiteSpace(_conn.ActiveTunAdapter) ? "not active" : _conn.ActiveTunAdapter!;
     public string ModeWarning => Settings.TrafficMode == "tun" && !Settings.UdpgwEnabled
         ? "The UDP gateway is disabled. TUN mode requires it for DNS resolution and UDP traffic; only TCP connections will succeed."
