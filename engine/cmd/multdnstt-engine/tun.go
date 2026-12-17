@@ -24,6 +24,19 @@ type tunRequest struct {
 	Address6      string `json:"address6"`
 	SocksUser     string `json:"-"`
 	SocksPass     string `json:"-"`
+
+	// Link mode: tunnel into a remote SOCKS5 endpoint (for example another
+	// device's Hotshare) instead of the local engine listener. No engine is
+	// needed in this mode.
+	RemoteHost string `json:"remoteHost"`
+	RemotePort int    `json:"remotePort"`
+	RemoteUser string `json:"remoteUser"`
+	RemotePass string `json:"remotePass"`
+	// Optional /32 host route that keeps the remote proxy off the TUN when it
+	// is not on a directly connected subnet (set by the client).
+	BypassIP      string `json:"bypassIp"`
+	BypassGateway string `json:"bypassGateway"`
+	BypassIfIndex int    `json:"bypassIfIndex"`
 }
 
 func defaultAdapterName() string {
@@ -83,6 +96,8 @@ type tunManager struct {
 	running bool
 	name    string
 	lastErr string
+	// bypassArgs remembers the netsh route to delete when the session stops.
+	bypassArgs []string
 }
 
 func newTunManager() *tunManager { return &tunManager{} }

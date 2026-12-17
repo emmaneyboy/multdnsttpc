@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -36,6 +37,8 @@ public sealed class LaunchParams
     public bool UdpgwEnabled { get; init; }
     public string LogLevel { get; init; } = "info";
     public bool ManageSystemProxy { get; init; } = true;
+    /// <summary>Link mode: tunnel into this remote SOCKS5 link (no local engine).</summary>
+    public RemoteProxy? Remote { get; init; }
 }
 
 /// <summary>
@@ -124,6 +127,34 @@ public sealed class ConnectionManager
         };
     }
 
+    /// <summary>
+    /// Link mode: this PC becomes the VPN client for a socks5:// link shared by
+    /// another device (Hotshare). Always uses the TUN adapter so every app is
+    /// covered, including UDP and DNS.
+    /// </summary>
+    public LaunchParams? PrepareLinkLaunch(AppState snapshot, string link, Action<string>? notify = null)
+    {
+        if (!ProxyLink.TryParse(link, out var remote, out var error) || remote == null)
+        {
+            notify?.Invoke(error);
+            return null;
+        }
+        var s = snapshot.Settings;
+        return new LaunchParams
+        {
+            EngineConfigJson = "",
+            Mode = "tun",
+            Mtu = Math.Clamp(s.Mtu, 1280, 8500),
+            Dns1 = string.IsNullOrWhiteSpace(s.Dns1) ? "8.8.8.8" : s.Dns1.Trim(),
+            Dns2 = string.IsNullOrWhiteSpace(s.Dns2) ? "8.8.4.4" : s.Dns2.Trim(),
+            Ipv6Enabled = false,
+            UdpgwEnabled = true,
+            LogLevel = s.LogLevel,
+            ManageSystemProxy = false,
+            Remote = remote,
+        };
+    }
+
     public async Task StartAsync(LaunchParams launch)
     {
         await _gate.WaitAsync().ConfigureAwait(false);
@@ -145,6 +176,11 @@ public sealed class ConnectionManager
 
             try
             {
+                if (launch.Remote != null)
+                {
+                    await StartLinkLockedAsync(launch, launch.Remote).ConfigureAwait(false);
+                    return;
+                }
                 await _engine.CreateAsync(launch.EngineConfigJson).ConfigureAwait(false);
                 _logs.Local("info", "vpn", "Go engine created");
 
@@ -241,6 +277,81 @@ public sealed class ConnectionManager
         finally
         {
             _gate.Release();
+        }
+    }
+
+    private async Task StartLinkLockedAsync(LaunchParams launch, RemoteProxy remote)
+    {
+        // Resolve once, outside the TUN, so tun2socks never needs DNS to reach the proxy.
+        var addresses = await Dns.GetHostAddressesAsync(remote.Host).ConfigureAwait(false);
+        var ip = addresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork)
+            ?? throw new InvalidOperationException($"could not resolve an IPv4 address for {remote.Host}");
+
+        var ifIndex = FindPhysicalDefaultInterfaceIndex();
+        if (ifIndex <= 0) throw new InvalidOperationException("no active physical network interface with an IPv4 default gateway was found");
+        var (bypassIp, gateway) = ComputeBypass(ip, ifIndex);
+
+        var adapterName = "multdnstt-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant();
+        _logs.Local("info", "vpn", $"link mode: tunnelling into {ip}:{remote.Port}" + (bypassIp != null ? $" (pinned via {gateway})" : " (on-link)"));
+        var tunStatus = await _engine.TunStartAsync(new
+        {
+            name = adapterName,
+            mtu = launch.Mtu,
+            dns1 = launch.Dns1,
+            dns2 = launch.Dns2,
+            ipv6 = false,
+            logLevel = launch.LogLevel,
+            udpTimeoutSec = 60,
+            address = "10.1.10.1",
+            address6 = "fd00:2:fd00:1::1",
+            remoteHost = ip.ToString(),
+            remotePort = remote.Port,
+            remoteUser = remote.Username,
+            remotePass = remote.Password,
+            bypassIp,
+            bypassGateway = gateway,
+            bypassIfIndex = bypassIp != null ? ifIndex : 0,
+        }).ConfigureAwait(false);
+        if (!tunStatus.Running)
+        {
+            var msg = string.IsNullOrEmpty(tunStatus.Error) ? "TUN adapter failed to start" : tunStatus.Error;
+            throw new InvalidOperationException(DescribeTunError(msg));
+        }
+        _tunActive = true;
+        ActiveTunAdapter = string.IsNullOrEmpty(tunStatus.Name) ? adapterName : tunStatus.Name;
+        SetState(new VpnState { Phase = VpnPhase.Connected, Since = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), CloneCount = 0 });
+        _logs.Local("info", "vpn", $"tunnel ready in link mode via {remote.Host}:{remote.Port}");
+    }
+
+    /// <summary>
+    /// Returns a /32 pin (ip + physical gateway) when the proxy is NOT on a
+    /// directly connected subnet of the physical interface; on-link proxies
+    /// (the usual hotspot/LAN case) already beat the TUN's /1 routes.
+    /// </summary>
+    private static (string? Ip, string? Gateway) ComputeBypass(IPAddress ip, int ifIndex)
+    {
+        try
+        {
+            var nic = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => SafeIndex(n) == ifIndex);
+            if (nic == null) return (null, null);
+            var props = nic.GetIPProperties();
+            foreach (var ua in props.UnicastAddresses)
+            {
+                if (ua.Address.AddressFamily != AddressFamily.InterNetwork || ua.IPv4Mask == null) continue;
+                var a = ua.Address.GetAddressBytes();
+                var m = ua.IPv4Mask.GetAddressBytes();
+                var t = ip.GetAddressBytes();
+                var same = true;
+                for (var i = 0; i < 4; i++) if ((a[i] & m[i]) != (t[i] & m[i])) { same = false; break; }
+                if (same) return (null, null);
+            }
+            var gw = props.GatewayAddresses.FirstOrDefault(g =>
+                g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
+            return gw == null ? (null, null) : (ip.ToString(), gw.Address.ToString());
+        }
+        catch
+        {
+            return (null, null);
         }
     }
 
@@ -356,6 +467,7 @@ public sealed class ConnectionManager
                 UdpgwEnabled = _lastLaunch.UdpgwEnabled,
                 LogLevel = _lastLaunch.LogLevel,
                 ManageSystemProxy = _lastLaunch.ManageSystemProxy,
+                Remote = _lastLaunch.Remote,
             };
         return report;
     }

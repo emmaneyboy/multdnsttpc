@@ -455,13 +455,22 @@ func (s *server) handle(req request) (any, error) {
 		}
 		s.opMu.Lock()
 		defer s.opMu.Unlock()
-		s.lc = parseListenerConfig(s.engineRaw)
-		if p.SocksPort == 0 {
-			p.SocksPort = s.lc.SocksPort
-		}
-		if s.lc.AuthEnabled {
-			p.SocksUser = s.lc.AuthUser
-			p.SocksPass = s.lc.AuthPass
+		if strings.TrimSpace(p.RemoteHost) != "" {
+			// Link mode: the proxy is remote, so the local engine is unused.
+			if p.RemotePort <= 0 || p.RemotePort > 65535 {
+				return nil, errors.New("remote proxy port must be 1-65535")
+			}
+			p.SocksUser = p.RemoteUser
+			p.SocksPass = p.RemotePass
+		} else {
+			s.lc = parseListenerConfig(s.engineRaw)
+			if p.SocksPort == 0 {
+				p.SocksPort = s.lc.SocksPort
+			}
+			if s.lc.AuthEnabled {
+				p.SocksUser = s.lc.AuthUser
+				p.SocksPass = s.lc.AuthPass
+			}
 		}
 		if err := s.tun.start(p); err != nil {
 			return nil, err

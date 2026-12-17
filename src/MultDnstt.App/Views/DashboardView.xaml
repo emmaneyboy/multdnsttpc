@@ -127,6 +127,25 @@
                 </StackPanel>
             </Border>
 
+            <!-- ============ Use a shared link ============ -->
+            <Border Style="{StaticResource CardBlock}" Padding="20,16"
+                    Visibility="{Binding IsVpnActive, Converter={StaticResource BoolVis}, ConverterParameter=invert}">
+                <StackPanel>
+                    <TextBlock Text="Use a shared link" FontSize="15" FontWeight="SemiBold" />
+                    <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,4,0,10"
+                               Text="Paste the socks5:// link from another device's Hotshare to route this PC through it, with no extra app. Uses the TUN adapter, so all apps are covered (administrator required)." />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="LinkBox" Style="{StaticResource InputBox}" FontFamily="Cascadia Mono, Consolas" />
+                        <Button Grid.Column="1" Content="Connect via link" Click="ConnectLink_Click"
+                                Style="{StaticResource PrimaryButton}" Margin="10,0,0,0" Padding="16,9" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
             <!-- ============ Quick start ============ -->
             <Border Style="{StaticResource CardBlock}" Visibility="{Binding HasNoProfiles, Converter={StaticResource BoolVis}}">
                 <Grid>

@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -31,9 +32,14 @@ func (m *tunManager) startPlatform(req tunRequest) error {
 		return err
 	}
 
+	proxyHost := fmt.Sprintf("127.0.0.1:%d", req.SocksPort)
+	if strings.TrimSpace(req.RemoteHost) != "" {
+		proxyHost = net.JoinHostPort(strings.TrimSpace(req.RemoteHost), strconv.Itoa(req.RemotePort))
+		fmt.Fprintf(os.Stderr, "tun: link mode, upstream SOCKS5 %s\n", proxyHost)
+	}
 	proxyURL := &url.URL{
 		Scheme: "socks5",
-		Host:   fmt.Sprintf("127.0.0.1:%d", req.SocksPort),
+		Host:   proxyHost,
 	}
 	if req.SocksUser != "" {
 		// tun2socks supports SOCKS5 username/password auth through the proxy
@@ -48,13 +54,26 @@ func (m *tunManager) startPlatform(req tunRequest) error {
 		LogLevel:   req.LogLevel,
 		UDPTimeout: time.Duration(req.UDPTimeoutSec) * time.Second,
 	}
+	// A remote proxy that is not on a directly connected subnet must keep using
+	// the physical route, otherwise its own packets would re-enter the TUN.
+	if req.BypassIP != "" && req.BypassGateway != "" && req.BypassIfIndex > 0 {
+		args := []string{"interface", "ipv4", "add", "route", "prefix=" + req.BypassIP + "/32",
+			"interface=" + strconv.Itoa(req.BypassIfIndex), "nexthop=" + req.BypassGateway, "metric=1", "store=active"}
+		if err := runNetsh(args); err != nil {
+			return fmt.Errorf("could not pin the route to the remote proxy: %w", err)
+		}
+		m.bypassArgs = []string{"interface", "ipv4", "delete", "route", "prefix=" + req.BypassIP + "/32",
+			"interface=" + strconv.Itoa(req.BypassIfIndex), "nexthop=" + req.BypassGateway}
+	}
 	tun2socks.Insert(key)
 	if err := tun2socks.Start(); err != nil {
+		m.removeBypass()
 		return fmt.Errorf("tun2socks start (Wintun adapter %q): %w", req.Name, tunHint(err))
 	}
 
 	rollback := func(err error) error {
 		_ = tun2socks.Stop()
+		m.removeBypass()
 		_ = exec.Command("ipconfig", "/flushdns").Run()
 		return err
 	}
@@ -98,8 +117,20 @@ func (m *tunManager) stopPlatform() error {
 	if err := tun2socks.Stop(); err != nil {
 		fmt.Fprintf(os.Stderr, "tun: stop warning: %v\n", err)
 	}
+	m.removeBypass()
 	_ = exec.Command("ipconfig", "/flushdns").Run()
 	return nil
+}
+
+// removeBypass deletes the /32 route added for a remote proxy, if any.
+func (m *tunManager) removeBypass() {
+	if len(m.bypassArgs) == 0 {
+		return
+	}
+	if err := runNetsh(m.bypassArgs); err != nil {
+		fmt.Fprintf(os.Stderr, "tun: bypass route cleanup warning: %v\n", err)
+	}
+	m.bypassArgs = nil
 }
 
 func ensureWintunDLL() error {

@@ -18,6 +18,11 @@ public partial class DashboardView : UserControl
         if (DataContext is MainViewModel vm) await vm.ToggleVpnAsync();
     }
 
+    private async void ConnectLink_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm) await vm.ConnectLinkAsync(LinkBox.Text);
+    }
+
     private async void Reconnect_Click(object sender, RoutedEventArgs e)
     {
         if (DataContext is MainViewModel vm) await vm.ReconnectAsync();

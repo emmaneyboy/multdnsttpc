@@ -303,6 +303,35 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    /// <summary>Link mode: connect this PC through a socks5:// link shared by another device.</summary>
+    public async Task ConnectLinkAsync(string link)
+    {
+        if (_toggling) return;
+        _toggling = true;
+        RaiseAll();
+        try
+        {
+            if (_conn.State.IsActive)
+            {
+                await _conn.StopAsync();
+                return;
+            }
+            var launch = _conn.PrepareLinkLaunch(_repo.State, link, ShowMessage);
+            if (launch == null) return;
+            if (!_conn.IsElevated)
+            {
+                _conn.SetError("Link mode uses the TUN adapter and needs administrator rights. Restart multdnstt as administrator.");
+                return;
+            }
+            await _conn.StartAsync(launch);
+        }
+        finally
+        {
+            _toggling = false;
+            RaiseAll();
+        }
+    }
+
     public async Task ReconnectAsync()
     {
         if (_toggling) return;
