@@ -4,9 +4,9 @@
              xmlns:controls="clr-namespace:MultDnstt.Controls">
     <UserControl.Resources>
         <Style x:Key="ConnectionCard" TargetType="Border" BasedOn="{StaticResource Card}">
-            <Setter Property="Padding" Value="20,18" />
+            <Setter Property="Padding" Value="22,20" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Margin" Value="0,0,0,16" />
+            <Setter Property="Margin" Value="0,0,0,18" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsVpnConnected}" Value="True">
                     <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
@@ -14,10 +14,10 @@
             </Style.Triggers>
         </Style>
         <Style x:Key="CardBlock" TargetType="Border" BasedOn="{StaticResource Card}">
-            <Setter Property="Margin" Value="0,0,0,16" />
+            <Setter Property="Margin" Value="0,0,0,18" />
         </Style>
         <Style x:Key="MetaLabel" TargetType="TextBlock" BasedOn="{StaticResource Caption}">
-            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontSize" Value="11.5" />
             <Setter Property="Margin" Value="0,0,0,2" />
         </Style>
         <Style x:Key="SessionLabel" TargetType="TextBlock" BasedOn="{StaticResource Muted}">
@@ -43,11 +43,11 @@
         </Style>
     </UserControl.Resources>
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,6,18,0">
-        <StackPanel MaxWidth="1040">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,8,24,8">
+        <StackPanel MaxWidth="1120">
 
             <!-- ============ Mode switch ============ -->
-            <Border Style="{StaticResource CardBlock}" Padding="16,12">
+            <Border Style="{StaticResource CardBlock}" Padding="18,14">
                 <StackPanel>
                     <TextBlock Text="What are you doing?" FontSize="13" FontWeight="SemiBold" />
                     <WrapPanel Margin="0,8,0,0">

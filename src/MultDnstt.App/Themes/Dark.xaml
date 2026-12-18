@@ -1,34 +1,34 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!-- Dark palette (Material 3 style, ported from Theme.kt) -->
-    <SolidColorBrush x:Key="BgBrush" Color="#0A1114" />
-    <SolidColorBrush x:Key="SurfaceBrush" Color="#101A1D" />
-    <SolidColorBrush x:Key="SurfaceVariantBrush" Color="#2A3639" />
-    <SolidColorBrush x:Key="SurfaceVariantSoftBrush" Color="#162226" />
-    <SolidColorBrush x:Key="PrimaryBrush" Color="#4DD8C0" />
-    <SolidColorBrush x:Key="OnPrimaryBrush" Color="#00382F" />
-    <SolidColorBrush x:Key="PrimaryContainerBrush" Color="#005045" />
-    <SolidColorBrush x:Key="OnPrimaryContainerBrush" Color="#A7F3E6" />
-    <SolidColorBrush x:Key="SecondaryBrush" Color="#B1CCC6" />
-    <SolidColorBrush x:Key="TertiaryBrush" Color="#ADCAE3" />
-    <SolidColorBrush x:Key="TextBrush" Color="#DEE4E2" />
-    <SolidColorBrush x:Key="MutedBrush" Color="#9FB0AC" />
+    <SolidColorBrush x:Key="BgBrush" Color="#0B1117" />
+    <SolidColorBrush x:Key="SurfaceBrush" Color="#111B24" />
+    <SolidColorBrush x:Key="SurfaceVariantBrush" Color="#293744" />
+    <SolidColorBrush x:Key="SurfaceVariantSoftBrush" Color="#17232D" />
+    <SolidColorBrush x:Key="PrimaryBrush" Color="#63D6C5" />
+    <SolidColorBrush x:Key="OnPrimaryBrush" Color="#073B35" />
+    <SolidColorBrush x:Key="PrimaryContainerBrush" Color="#164D47" />
+    <SolidColorBrush x:Key="OnPrimaryContainerBrush" Color="#B4F1E7" />
+    <SolidColorBrush x:Key="SecondaryBrush" Color="#B5C9C6" />
+    <SolidColorBrush x:Key="TertiaryBrush" Color="#B7CDE4" />
+    <SolidColorBrush x:Key="TextBrush" Color="#E6ECEF" />
+    <SolidColorBrush x:Key="MutedBrush" Color="#9AAAB5" />
     <SolidColorBrush x:Key="OutlineBrush" Color="#88938F" />
-    <SolidColorBrush x:Key="OutlineVariantBrush" Color="#33464A" />
+    <SolidColorBrush x:Key="OutlineVariantBrush" Color="#2B3A47" />
     <SolidColorBrush x:Key="ErrorBrush" Color="#F2B8B5" />
     <SolidColorBrush x:Key="ErrorContainerBrush" Color="#8C1D18" />
     <SolidColorBrush x:Key="OnErrorContainerBrush" Color="#F9DEDC" />
-    <SolidColorBrush x:Key="InputBrush" Color="#0C1417" />
-    <SolidColorBrush x:Key="CardBorderBrush" Color="#1E2C30" />
-    <SolidColorBrush x:Key="ChipBgBrush" Color="#172428" />
-    <SolidColorBrush x:Key="ChipSelectedBgBrush" Color="#0B3F38" />
-    <SolidColorBrush x:Key="ChipSelectedBorderBrush" Color="#4DD8C0" />
-    <SolidColorBrush x:Key="SidebarBrush" Color="#081112" />
-    <SolidColorBrush x:Key="SidebarTextBrush" Color="#E6F3F0" />
-    <SolidColorBrush x:Key="SidebarMutedBrush" Color="#7FA39C" />
-    <SolidColorBrush x:Key="SidebarSelectedBrush" Color="#12322F" />
-    <SolidColorBrush x:Key="SidebarHoverBrush" Color="#0E2422" />
-    <SolidColorBrush x:Key="SuccessBrush" Color="#62D6A5" />
+    <SolidColorBrush x:Key="InputBrush" Color="#0D1720" />
+    <SolidColorBrush x:Key="CardBorderBrush" Color="#263541" />
+    <SolidColorBrush x:Key="ChipBgBrush" Color="#172630" />
+    <SolidColorBrush x:Key="ChipSelectedBgBrush" Color="#153E3A" />
+    <SolidColorBrush x:Key="ChipSelectedBorderBrush" Color="#63D6C5" />
+    <SolidColorBrush x:Key="SidebarBrush" Color="#0A1219" />
+    <SolidColorBrush x:Key="SidebarTextBrush" Color="#E7F0F2" />
+    <SolidColorBrush x:Key="SidebarMutedBrush" Color="#8CA9A6" />
+    <SolidColorBrush x:Key="SidebarSelectedBrush" Color="#17332F" />
+    <SolidColorBrush x:Key="SidebarHoverBrush" Color="#142A2D" />
+    <SolidColorBrush x:Key="SuccessBrush" Color="#63D6A5" />
     <SolidColorBrush x:Key="WarningBrush" Color="#F0BC5E" />
     <SolidColorBrush x:Key="HealthyBgBrush" Color="#0E3A2D" />
     <SolidColorBrush x:Key="HealthyFgBrush" Color="#7CF5DD" />
@@ -36,9 +36,9 @@
     <SolidColorBrush x:Key="WarnFgBrush" Color="#F5CF86" />
     <SolidColorBrush x:Key="ErrorBgBrush" Color="#4A1A18" />
     <SolidColorBrush x:Key="ErrorFgBrush" Color="#F7B9B5" />
-    <SolidColorBrush x:Key="NeutralBgBrush" Color="#1E2B2E" />
-    <SolidColorBrush x:Key="NeutralFgBrush" Color="#BEC9C5" />
-    <SolidColorBrush x:Key="InfoBgBrush" Color="#173247" />
-    <SolidColorBrush x:Key="InfoFgBrush" Color="#B5D3EA" />
+    <SolidColorBrush x:Key="NeutralBgBrush" Color="#24323C" />
+    <SolidColorBrush x:Key="NeutralFgBrush" Color="#C3CDD2" />
+    <SolidColorBrush x:Key="InfoBgBrush" Color="#1B3448" />
+    <SolidColorBrush x:Key="InfoFgBrush" Color="#C0D8EB" />
     <SolidColorBrush x:Key="ToastBrush" Color="#DCEBE8" />
 </ResourceDictionary>
