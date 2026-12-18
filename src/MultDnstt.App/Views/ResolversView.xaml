@@ -8,7 +8,7 @@
                 <StackPanel>
                     <Grid>
                         <StackPanel>
-                            <TextBlock Text="Reusable resolver list" Style="{StaticResource CardTitle}" />
+                            <TextBlock Text="DNS resolvers" Style="{StaticResource CardTitle}" />
                             <TextBlock Text="Assign one or more resolvers to each tunnel. UDP, DoT and DoH are supported." Style="{StaticResource Caption}" Margin="0,2,0,0" />
                         </StackPanel>
                         <Button Content="+  Add" Click="New_Click" Style="{StaticResource TextButton}" HorizontalAlignment="Right" VerticalAlignment="Top" />
@@ -31,7 +31,6 @@
                         </ItemsControl>
                     </StackPanel>
 
-                    <Button Content="Add custom resolver" Click="New_Click" Style="{StaticResource PrimaryButton}" Margin="0,4,0,0" />
                 </StackPanel>
             </Border>
 

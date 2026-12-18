@@ -45,7 +45,7 @@
                                         </StackPanel>
                                         <TextBlock Text="{Binding Domain}" Style="{StaticResource Caption}" Margin="0,2,0,0" />
                                     </StackPanel>
-                                    <Button Grid.Column="1" Content="Reveal / Hide" Tag="{Binding Id}" Click="Reveal_Click" Style="{StaticResource TextButton}" VerticalAlignment="Top" />
+                                    <Button Grid.Column="1" Content="Reveal secrets" Tag="{Binding Id}" Click="Reveal_Click" Style="{StaticResource TextButton}" VerticalAlignment="Top" ToolTip="Temporarily show or hide this profile’s sensitive values" />
                                 </Grid>
 
                                 <Grid Margin="0,8,0,0">
@@ -78,21 +78,17 @@
 
                                 <Border Style="{StaticResource Divider}" Margin="0,10,0,4" />
 
-                                <StackPanel Orientation="Horizontal">
+                                <WrapPanel Margin="0,0,0,2">
                                     <Button Content="Activate" Tag="{Binding Id}" Click="Activate_Click" Style="{StaticResource TextButton}" />
-                                    <TextBlock Text="tunnels" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="8,0,2,0" />
+                                    <TextBlock Text="Add tunnels" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="8,0,2,0" />
                                     <Button Content="+1" Tag="{Binding Spawn1}" Click="Spawn_Click" Style="{StaticResource TextButton}" ToolTip="Add 1 tunnel" />
                                     <Button Content="+3" Tag="{Binding Spawn3}" Click="Spawn_Click" Style="{StaticResource TextButton}" ToolTip="Add 3 tunnels" />
                                     <Button Content="+5" Tag="{Binding Spawn5}" Click="Spawn_Click" Style="{StaticResource TextButton}" ToolTip="Add 5 tunnels" />
-                                    <Button Content="Edit" Tag="{Binding Id}" Click="Edit_Click" Style="{StaticResource TextButton}" HorizontalAlignment="Right" Margin="24,0,0,0" />
-                                </StackPanel>
-                                <Grid Margin="0,2,0,0">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Button Content="Duplicate" Tag="{Binding Id}" Click="Duplicate_Click" Style="{StaticResource TextButton}" />
-                                        <Button Content="Export" Tag="{Binding Id}" Click="ExportOne_Click" Style="{StaticResource TextButton}" Margin="2,0,0,0" />
-                                    </StackPanel>
-                                    <Button Content="Delete" Tag="{Binding Id}" Click="Delete_Click" Style="{StaticResource DangerTextButton}" HorizontalAlignment="Right" />
-                                </Grid>
+                                    <Button Content="Edit" Tag="{Binding Id}" Click="Edit_Click" Style="{StaticResource TextButton}" Margin="8,0,0,0" />
+                                    <Button Content="Duplicate" Tag="{Binding Id}" Click="Duplicate_Click" Style="{StaticResource TextButton}" />
+                                    <Button Content="Export" Tag="{Binding Id}" Click="ExportOne_Click" Style="{StaticResource TextButton}" Margin="2,0,0,0" />
+                                    <Button Content="Delete" Tag="{Binding Id}" Click="Delete_Click" Style="{StaticResource DangerTextButton}" />
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
                     </DataTemplate>

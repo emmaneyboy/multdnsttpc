@@ -1,4 +1,4 @@
-<UserControl x:Class="MultDnstt.Views.SettingsView"
+﻿<UserControl x:Class="MultDnstt.Views.SettingsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:MultDnstt.Controls">
@@ -22,6 +22,12 @@
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,6,18,0">
         <StackPanel MaxWidth="980">
+            <Border Style="{StaticResource CardSpacing}" Padding="18,16" Margin="0,0,8,14">
+                <StackPanel>
+                    <TextBlock Text="Settings" Style="{StaticResource CardTitle}" />
+                    <TextBlock Text="Configure appearance, traffic routing and tunnel performance. Changes are applied by the relevant section." Style="{StaticResource Caption}" Margin="0,3,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
 
             <!-- ============ Appearance ============ -->
             <Border Style="{StaticResource CardSpacing}">
