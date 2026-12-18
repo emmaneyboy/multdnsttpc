@@ -16,12 +16,12 @@
             <Setter Property="Margin" Value="0,6,0,12" />
         </Style>
         <Style x:Key="CardSpacing" TargetType="Border" BasedOn="{StaticResource Card}">
-            <Setter Property="Margin" Value="0,0,8,14" />
+            <Setter Property="Margin" Value="0,0,8,16" />
         </Style>
     </UserControl.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,6,18,0">
-        <StackPanel MaxWidth="980">
+        <StackPanel MaxWidth="1040">
             <Border Style="{StaticResource CardSpacing}" Padding="18,16" Margin="0,0,8,14">
                 <StackPanel>
                     <TextBlock Text="Settings" Style="{StaticResource CardTitle}" />
@@ -69,9 +69,9 @@
                     <TextBlock Text="DNS servers used by TUN mode for name resolution through the tunnel." Style="{StaticResource Caption}" Margin="0,2,0,12" />
                     <Grid Margin="0,0,8,0">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="10" />
-                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="2*" MinWidth="180" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="2*" MinWidth="180" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0">
                             <TextBlock Text="DNS1" Style="{StaticResource FieldLabel}" />
@@ -117,9 +117,9 @@
                     <TextBlock Text="Changes are reconciled on Apply." Style="{StaticResource Caption}" Margin="0,2,0,12" />
                     <Grid>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="10" />
-                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="2*" MinWidth="180" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="2*" MinWidth="180" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0">
                             <TextBlock Text="MTU" Style="{StaticResource FieldLabel}" />
@@ -199,9 +199,9 @@
                     </TextBlock>
                     <Grid>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="10" />
-                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="2*" MinWidth="180" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="2*" MinWidth="180" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0">
                             <TextBlock Text="Send buffer (KiB)" Style="{StaticResource FieldLabel}" />
@@ -247,9 +247,9 @@
                     <Border Style="{StaticResource DividerLine}" />
                     <Grid>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="10" />
-                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="2*" MinWidth="180" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="2*" MinWidth="180" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0">
                             <TextBlock Text="Connect timeout (s)" Style="{StaticResource FieldLabel}" />
@@ -264,9 +264,9 @@
                                Text="Connect timeout bounds DNS/SSH setup and the matching TUN budget. Max reconnects is the number of consecutive failed attempts before a 60 s quarantine; 0 retries forever." />
                     <Grid>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="10" />
-                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="2*" MinWidth="180" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="2*" MinWidth="180" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0">
                             <TextBlock Text="DNS poll start (ms)" Style="{StaticResource FieldLabel}" />
