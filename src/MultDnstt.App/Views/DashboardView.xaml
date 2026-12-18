@@ -4,9 +4,9 @@
              xmlns:controls="clr-namespace:MultDnstt.Controls">
     <UserControl.Resources>
         <Style x:Key="ConnectionCard" TargetType="Border" BasedOn="{StaticResource Card}">
-            <Setter Property="Padding" Value="22,20" />
+            <Setter Property="Padding" Value="24,22" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Margin" Value="0,0,0,18" />
+            <Setter Property="Margin" Value="0,0,0,16" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsVpnConnected}" Value="True">
                     <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
@@ -49,7 +49,7 @@
             <!-- ============ Mode switch ============ -->
             <Border Style="{StaticResource CardBlock}" Padding="18,14">
                 <StackPanel>
-                    <TextBlock Text="What are you doing?" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="Workspace" FontSize="13" FontWeight="SemiBold" />
                     <WrapPanel Margin="0,8,0,0">
                         <RadioButton Content="Tunnel" GroupName="OverviewMode" Style="{StaticResource ChipRadio}"
                                      IsChecked="{Binding OverviewMode, Converter={StaticResource EqualsConv}, ConverterParameter=tunnel, Mode=TwoWay}" />
@@ -201,8 +201,8 @@
                             <StackPanel>
                                 <Grid Margin="0,0,0,10">
                                     <StackPanel>
-                                        <TextBlock Text="Throughput" Style="{StaticResource CardTitle}" />
-                                        <TextBlock Text="Live upload and download over the last ~70 seconds" Style="{StaticResource Caption}" Margin="0,2,0,0" />
+                                        <TextBlock Text="Network throughput" Style="{StaticResource CardTitle}" />
+                                        <TextBlock Text="Live upload and download activity · recent history" Style="{StaticResource Caption}" Margin="0,2,0,0" />
                                     </StackPanel>
                                     <Button Content="Reset counters" Click="Reset_Click" Style="{StaticResource TextButton}" HorizontalAlignment="Right" VerticalAlignment="Top" />
                                 </Grid>
